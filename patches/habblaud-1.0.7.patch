@@ -1,0 +1,1460 @@
+diff --git a/client/src/ui/index.ts b/client/src/ui/index.ts
+index e47c9ae..86c8fbc 100644
+--- a/client/src/ui/index.ts
++++ b/client/src/ui/index.ts
+@@ -50,6 +50,7 @@ import { SceneSwitch, type CitySceneHost } from './world/scene-switch';
+ import { worldSource } from '../net/world';
+ import { FreeArea } from './viewport';
+ import { tr } from '../../../shared/i18n';
++import { onBeforeStop } from './ptyapi';
+ 
+ /** Relógio dos tempos relativos ("há 5 s"). */
+ const CLOCK_MS = 5_000;
+@@ -66,6 +67,8 @@ function isTypingTarget(t: EventTarget | null): boolean {
+ 
+ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi, city?: CitySceneHost): void {
+   const storage = safeLocalStorage();
++  // encerrar pelo escritório (qualquer botão): o Dwight vem buscar
++  onBeforeStop((id) => world.executeAgent?.(id));
+   let prefs: UiPrefs = loadPrefs(storage);
+   let selection: Selection = world.getSelection();
+   let skew = 0;
+diff --git a/client/src/ui/pty.ts b/client/src/ui/pty.ts
+index bb46add..c08f9e5 100644
+--- a/client/src/ui/pty.ts
++++ b/client/src/ui/pty.ts
+@@ -12,7 +12,7 @@ import type { UiComponent, UiContext } from './context';
+ import { h, iconButton, setHidden, setText } from './dom';
+ import { ICONS } from './icons';
+ import { maximizeButton, Movable } from './movable';
+-import { closePty, createPty, stopAgent, takeoverAgent } from './ptyapi';
++import { closePty, createPty, notifyBeforeStop, stopAgent, takeoverAgent } from './ptyapi';
+ import type { PaneLink, PtyPane } from './ptypane';
+ import { TermActions } from './termactions';
+ import { TermTabs } from './termtabs';
+@@ -73,7 +73,8 @@ export class PtyPanel implements UiComponent, PtyControl {
+     this.nameEl = h('strong', { class: 'ui-term__name' });
+     this.roomEl = h('span', { class: 'ui-term__room' });
+     this.stateEl = h('span', { class: 'ui-pty__state', role: 'status' });
+-    this.actions = new TermActions(ctx, this, false, async () => {
++    this.actions = new TermActions(ctx, this, false, async (a) => {
++      notifyBeforeStop(a.id);
+       if (this.info) await closePty(this.info.id);
+     });
+     this.tabs = new TermTabs(ctx);
+diff --git a/client/src/ui/ptyapi.ts b/client/src/ui/ptyapi.ts
+index 2e710bc..231e14c 100644
+--- a/client/src/ui/ptyapi.ts
++++ b/client/src/ui/ptyapi.ts
+@@ -37,8 +37,25 @@ export function takeoverAgent(agentId: string): Promise<PtyInfo | undefined> {
+   return postPty<PtyInfo>(`/api/agents/${encodeURIComponent(agentId)}/takeover`, SIZE);
+ }
+ 
++let beforeStop: ((agentId: string) => void) | null = null;
++
++/** Quem quer saber que o Vini vai encerrar um agente pelo escritório (a cena do matador, no mundo). */
++export function onBeforeStop(fn: ((agentId: string) => void) | null): void {
++  beforeStop = fn;
++}
++
++/** Avisa que este agente vai ser encerrado pelo escritório (antes de chamar o servidor). */
++export function notifyBeforeStop(agentId: string): void {
++  try {
++    beforeStop?.(agentId);
++  } catch {
++    // a cena é enfeite: nunca atrapalha o encerrar
++  }
++}
++
+ /** Encerra o agente (aqui ou noutro terminal). */
+ export async function stopAgent(agentId: string): Promise<void> {
++  notifyBeforeStop(agentId);
+   await postPty(`/api/agents/${encodeURIComponent(agentId)}/stop`, {});
+ }
+ 
+diff --git a/client/src/world/api.ts b/client/src/world/api.ts
+index 08fcfc1..f71c708 100644
+--- a/client/src/world/api.ts
++++ b/client/src/world/api.ts
+@@ -67,6 +67,8 @@ export interface WorldApi {
+   getSelection(): Selection;
+   /** Disparado quando a seleção muda (por clique no canvas ou por select()). */
+   onSelect(cb: (sel: Selection) => void): () => void;
++  /** (Opcional, aditivo) O Vini vai encerrar este agente pelo escritório: cena do matador quando a sessão sumir. */
++  executeAgent?(id: string): void;
+   /** Agente sob o cursor (para tooltips da UI). */
+   onHover(cb: (agentId: string | null) => void): () => void;
+   focusAgent(id: string, opts?: { follow?: boolean }): void;
+diff --git a/client/src/world/index.ts b/client/src/world/index.ts
+index 78d3f80..963bd00 100644
+--- a/client/src/world/index.ts
++++ b/client/src/world/index.ts
+@@ -18,6 +18,7 @@ import { Overlay } from './render/overlay';
+ import { Renderer } from './render/renderer';
+ import { Sim, type VisitLight } from './sim/sim';
+ import { NO_INTENT, VISITOR_ID, visitorInfo, type VisitorIntent } from './sim/visitor';
++import { SCENE_PREFIX } from './sim/hit';
+ import { SoundCues } from './sound-cues';
+ import { ACTIVE_GRACE_MS, frameCapFor, sleepsBetweenFrames } from './pacing';
+ 
+@@ -216,7 +217,7 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
+     let bestDepth = -Infinity;
+     const slack = Math.max(1, 3 / camera.zoom);
+     for (const [id, h] of renderer.heads) {
+-      if (!h.visible || id === VISITOR_ID) continue;
++      if (!h.visible || id === VISITOR_ID || id.startsWith(SCENE_PREFIX)) continue;
+       if (w.x < h.bx - slack || w.x > h.bx + h.bw + slack || w.y < h.by - slack || w.y > h.by + h.bh + slack) continue;
+       if (h.depth > bestDepth) {
+         bestDepth = h.depth;
+@@ -478,6 +479,11 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
+     },
+     focusAgent,
+     focusRoom,
++    executeAgent: (id: string) => {
++      // cena do matador: marca e leva a câmera até o alvo
++      sim.hit.mark(id, sim.now);
++      if (sim.chars.has(id)) focusAgent(id);
++    },
+     overview: () => {
+       userMoved = false;
+       overview(true);
+diff --git a/client/src/world/render/hit-fx.ts b/client/src/world/render/hit-fx.ts
+new file mode 100644
+index 0000000..00a6e38
+--- /dev/null
++++ b/client/src/world/render/hit-fx.ts
+@@ -0,0 +1,198 @@
++// Arte da cena do matador e do limpador (sim/hit.ts), em pixel art procedural: poça de sangue no chão,
++// arma com clarão, esfregão e balde, e a van de limpeza. Tudo em px de mundo.
++import { mulberry32 } from '../../../../shared/hash';
++import type { Dir } from '../../art/api';
++import { poolScale, type ScenePool } from '../sim/hit';
++
++const BLOOD_DARK = '#7a000c';
++const BLOOD = '#b0081a';
++const BLOOD_LIGHT = '#e01a2a';
++
++/** Poça com respingos; encolhe enquanto o Creed esfrega. */
++export function drawPool(ctx: CanvasRenderingContext2D, p: ScenePool, now: number): void {
++  const s = poolScale(p, now);
++  if (s <= 0.02) return;
++  const rng = mulberry32(p.seed >>> 0);
++  const cx = Math.round(p.x);
++  const cy = Math.round(p.y);
++  const rx = 10 * s;
++  const ry = 4 * s;
++  ctx.globalAlpha = 0.95;
++  // corpo da poça: linhas horizontais de um elipse com a borda irregular
++  for (let dy = -Math.ceil(ry); dy <= Math.ceil(ry); dy++) {
++    const k = 1 - (dy / Math.max(0.5, ry)) ** 2;
++    if (k <= 0) continue;
++    const half = rx * Math.sqrt(k) + (rng() * 2 - 1);
++    if (half < 0.5) continue;
++    ctx.fillStyle = dy <= -Math.floor(ry * 0.5) ? BLOOD : BLOOD_DARK;
++    ctx.fillRect(Math.round(cx - half), cy + dy, Math.round(half * 2), 1);
++  }
++  // brilho
++  ctx.fillStyle = BLOOD_LIGHT;
++  ctx.fillRect(Math.round(cx - rx * 0.4), Math.round(cy - ry * 0.5), Math.max(1, Math.round(rx * 0.35)), 1);
++  // respingos em volta
++  const drops = 9;
++  for (let i = 0; i < drops; i++) {
++    const a = rng() * Math.PI * 2;
++    const r = (8 + rng() * 12) * s;
++    const dx = Math.round(Math.cos(a) * r * 1.4);
++    const dy = Math.round(Math.sin(a) * r * 0.55);
++    ctx.fillStyle = rng() < 0.5 ? BLOOD : BLOOD_DARK;
++    const big = rng() < 0.35 ? 2 : 1;
++    ctx.fillRect(cx + dx, cy + dy, big, big);
++  }
++  ctx.globalAlpha = 1;
++}
++
++/** Onde fica a mão estendida (pose 'use') em relação aos pés, por direção. */
++function handOf(dir: Dir): { dx: number; dy: number; sx: 1 | -1 } {
++  switch (dir) {
++    case 'right':
++      return { dx: 6, dy: -13, sx: 1 };
++    case 'left':
++      return { dx: -6, dy: -13, sx: -1 };
++    case 'up':
++      return { dx: 4, dy: -15, sx: 1 };
++    default:
++      return { dx: 4, dy: -11, sx: 1 };
++  }
++}
++
++/** Pistola na mão, com o clarão do tiro até `flashUntil`. */
++export function drawGun(ctx: CanvasRenderingContext2D, x: number, y: number, dir: Dir, flashUntil: number, now: number): void {
++  const h = handOf(dir);
++  const hx = x + h.dx;
++  const hy = y + h.dy;
++  const fwd = h.sx;
++  ctx.fillStyle = '#1d1f24';
++  // cano e corpo
++  ctx.fillRect(fwd > 0 ? hx : hx - 5, hy, 6, 2);
++  // cabo
++  ctx.fillRect(fwd > 0 ? hx : hx - 1, hy + 2, 2, 2);
++  ctx.fillStyle = '#5a5f6b';
++  ctx.fillRect(fwd > 0 ? hx + 1 : hx - 4, hy, 3, 1);
++  if (now < flashUntil) {
++    const mx = fwd > 0 ? hx + 7 : hx - 8;
++    ctx.fillStyle = '#fff6b0';
++    ctx.fillRect(mx - 1, hy - 1, 3, 4);
++    ctx.fillStyle = '#ffb21f';
++    ctx.fillRect(mx + fwd * 2, hy, 2, 2);
++    ctx.fillRect(mx, hy - 3, 1, 2);
++    ctx.fillRect(mx, hy + 3, 1, 2);
++    ctx.fillStyle = '#ffffff';
++    ctx.fillRect(mx, hy, 1, 2);
++  }
++}
++
++/** Esfregão indo e voltando no chão (à frente) e o balde amarelo atrás. */
++export function drawMop(ctx: CanvasRenderingContext2D, x: number, y: number, dir: Dir, now: number): void {
++  const fwd = dir === 'right' ? 1 : -1;
++  const swing = Math.round(Math.sin(now / 140) * 3);
++  // balde
++  const bx = x - fwd * 9;
++  ctx.fillStyle = '#7a5d00';
++  ctx.fillRect(bx - 3, y - 6, 7, 6);
++  ctx.fillStyle = '#ffcc1f';
++  ctx.fillRect(bx - 2, y - 5, 5, 4);
++  ctx.fillStyle = '#6fb0d8';
++  ctx.fillRect(bx - 2, y - 5, 5, 1);
++  // cabo: da mão até o chão, à frente
++  const hx = x + fwd * 4;
++  const hy = y - 13;
++  const fx = x + fwd * 11 + swing;
++  const fy = y - 1;
++  ctx.fillStyle = '#8a5a2b';
++  const steps = 12;
++  for (let i = 0; i <= steps; i++) {
++    const t = i / steps;
++    ctx.fillRect(Math.round(hx + (fx - hx) * t), Math.round(hy + (fy - hy) * t), 1, 1);
++  }
++  // cabeça do esfregão
++  ctx.fillStyle = '#d8d4c8';
++  ctx.fillRect(fx - 3, fy - 1, 7, 2);
++  ctx.fillStyle = '#a9a398';
++  ctx.fillRect(fx - 3, fy, 7, 1);
++}
++
++// ------------------------------------------------------------------ van
++
++const vanCache = new Map<string, { canvas: HTMLCanvasElement; ax: number; ay: number }>();
++
++/** Letras 3x5 para o "CLEAN" da lateral. */
++const GLYPHS: Record<string, string[]> = {
++  C: ['###', '#..', '#..', '#..', '###'],
++  L: ['#..', '#..', '#..', '#..', '###'],
++  E: ['###', '#..', '##.', '#..', '###'],
++  A: ['.#.', '#.#', '###', '#.#', '#.#'],
++  N: ['#.#', '###', '###', '#.#', '#.#'],
++};
++
++/** Van de limpeza branca com faixa azul e "CLEAN", vista de lado, virada para a direita (`flip` = esquerda). */
++export function vanSprite(flip: boolean): { canvas: HTMLCanvasElement; ax: number; ay: number } {
++  const key = flip ? 'l' : 'r';
++  const hit = vanCache.get(key);
++  if (hit) return hit;
++  const W = 46;
++  const H = 26;
++  const c = document.createElement('canvas');
++  c.width = W;
++  c.height = H;
++  const ctx = c.getContext('2d')!;
++  if (flip) {
++    ctx.translate(W, 0);
++    ctx.scale(-1, 1);
++  }
++  // sombra
++  ctx.fillStyle = 'rgba(0,0,0,0.28)';
++  ctx.fillRect(4, 22, 38, 2);
++  ctx.fillRect(6, 23, 34, 1);
++  const o = '#2e3648';
++  // baú
++  ctx.fillStyle = o;
++  ctx.fillRect(2, 3, 30, 17);
++  ctx.fillStyle = '#f4f4f0';
++  ctx.fillRect(3, 4, 28, 15);
++  // cabine (à frente, à direita)
++  ctx.fillStyle = o;
++  ctx.fillRect(31, 8, 12, 12);
++  ctx.fillStyle = '#f4f4f0';
++  ctx.fillRect(31, 9, 11, 10);
++  ctx.fillStyle = '#3a5f86';
++  ctx.fillRect(34, 10, 7, 4);
++  ctx.fillStyle = '#9cc7ec';
++  ctx.fillRect(34, 10, 2, 1);
++  // faixa azul e para-choque
++  ctx.fillStyle = '#2f7fd8';
++  ctx.fillRect(3, 15, 39, 2);
++  ctx.fillStyle = '#c8ccd4';
++  ctx.fillRect(2, 19, 41, 1);
++  // "CLEAN" em vermelho
++  ctx.fillStyle = '#d21a2a';
++  let gx = 5;
++  for (const ch of 'CLEAN') {
++    const g = GLYPHS[ch];
++    for (let r = 0; r < 5; r++) for (let q = 0; q < 3; q++) if (g[r][q] === '#') ctx.fillRect(gx + q, 7 + r, 1, 1);
++    gx += 5;
++  }
++  // gota (logo)
++  ctx.fillStyle = '#2f7fd8';
++  ctx.fillRect(28, 7, 1, 1);
++  ctx.fillRect(27, 8, 3, 2);
++  // farol e lanterna
++  ctx.fillStyle = '#fff3c4';
++  ctx.fillRect(42, 15, 1, 2);
++  ctx.fillStyle = '#e04a3a';
++  ctx.fillRect(2, 13, 1, 2);
++  // rodas
++  for (const wx of [7, 33]) {
++    ctx.fillStyle = o;
++    ctx.fillRect(wx, 18, 6, 6);
++    ctx.fillStyle = '#6b7385';
++    ctx.fillRect(wx + 1, 19, 4, 4);
++    ctx.fillStyle = '#9aa3b5';
++    ctx.fillRect(wx + 2, 20, 2, 2);
++  }
++  const s = { canvas: c, ax: 23, ay: 22 };
++  vanCache.set(key, s);
++  return s;
++}
+diff --git a/client/src/world/render/particles.test.ts b/client/src/world/render/particles.test.ts
+index 9bc4a5d..473efb9 100644
+--- a/client/src/world/render/particles.test.ts
++++ b/client/src/world/render/particles.test.ts
+@@ -32,3 +32,15 @@ describe('partículas', () => {
+     expect(p.count).toBe(0);
+   });
+ });
++
++describe('sangue', () => {
++  it('jorro sai em arco para o lado do tiro, cai até o chão e some', () => {
++    const p = new Particles(200);
++    p.blood(100, 80, 1, 96, 30);
++    expect(p.count).toBe(30);
++    p.update(0.05);
++    expect(p.count).toBe(30);
++    for (let i = 0; i < 20; i++) p.update(0.1);
++    expect(p.count).toBe(0);
++  });
++});
+diff --git a/client/src/world/render/particles.ts b/client/src/world/render/particles.ts
+index d51059b..4f557b9 100644
+--- a/client/src/world/render/particles.ts
++++ b/client/src/world/render/particles.ts
+@@ -9,6 +9,7 @@ const enum PK {
+   Rain,
+   Coin,
+   Sparkle,
++  Blood,
+ }
+ 
+ /** Cores do confete (saturadas, legíveis sobre o piso claro e o carpete). */
+@@ -20,11 +21,13 @@ const COIN_BODY = '#ffcf3a';
+ const COIN_EDGE = '#c98a12';
+ const COIN_SHINE = '#fff6c2';
+ const SPARKLE_COLORS: readonly string[] = ['#ffffff', '#fff3a6', '#ffd1f0', '#bfe9ff'];
++/** Sangue (cena do matador): vermelho vivo, com gotas mais escuras. */
++export const BLOOD_COLORS: readonly string[] = ['#d0101e', '#a00012', '#ff2a36', '#7a000c'];
+ 
+ /** Gravidade por tipo (px/s²). */
+-const GRAVITY: Readonly<Record<PK, number>> = { [PK.Popcorn]: 260, [PK.Confetti]: 150, [PK.Rain]: 0, [PK.Coin]: 240, [PK.Sparkle]: -14 };
++const GRAVITY: Readonly<Record<PK, number>> = { [PK.Popcorn]: 260, [PK.Confetti]: 150, [PK.Rain]: 0, [PK.Coin]: 240, [PK.Sparkle]: -14, [PK.Blood]: 340 };
+ /** Arrasto horizontal por tipo (fração perdida por segundo): confete plana, pipoca não. */
+-const DRAG: Readonly<Record<PK, number>> = { [PK.Popcorn]: 0, [PK.Confetti]: 2.2, [PK.Rain]: 0, [PK.Coin]: 0, [PK.Sparkle]: 3 };
++const DRAG: Readonly<Record<PK, number>> = { [PK.Popcorn]: 0, [PK.Confetti]: 2.2, [PK.Rain]: 0, [PK.Coin]: 0, [PK.Sparkle]: 3, [PK.Blood]: 0.4 };
+ 
+ export class Particles {
+   readonly cap: number;
+@@ -113,6 +116,21 @@ export class Particles {
+     }
+   }
+ 
++  /**
++   * Jorro de sangue saindo de (x, y) para o lado `dir` (+1 = direita): cada gota é um lançamento em arco que
++   * termina no chão (`floorY`) no fim da vida, espalhando-se como um borrifo.
++   */
++  blood(x: number, y: number, dir: 1 | -1, floorY: number, count = 34): void {
++    const g = GRAVITY[PK.Blood];
++    for (let i = 0; i < count; i++) {
++      const t = 0.35 + Math.random() * 0.5;
++      const reach = (6 + Math.random() * 26) * (Math.random() < 0.85 ? dir : -dir * 0.4);
++      const ty = floorY + (Math.random() * 6 - 3);
++      const sy = y + (Math.random() * 4 - 2);
++      this.spawn(PK.Blood, x + (Math.random() * 3 - 1), sy, reach / t, (ty - sy) / t - 0.5 * g * t, t, Math.floor(Math.random() * BLOOD_COLORS.length));
++    }
++  }
++
+   /** Brilhos subindo em volta de (x, y). */
+   sparkle(x: number, y: number, count = 9): void {
+     for (let i = 0; i < count; i++) {
+@@ -178,6 +196,10 @@ export class Particles {
+           ctx.fillStyle = COIN_BODY;
+           ctx.fillRect(x, y - 1, 1, 3);
+         }
++      } else if (k === PK.Blood) {
++        ctx.globalAlpha = 1;
++        ctx.fillStyle = BLOOD_COLORS[this.color[i] % BLOOD_COLORS.length];
++        ctx.fillRect(x, y, this.color[i] % 2 ? 2 : 1, this.color[i] % 3 ? 2 : 1);
+       } else if (k === PK.Sparkle) {
+         // estrelinha de 4 pontas piscando (cruz 3x3 ou ponto)
+         ctx.globalAlpha = Math.min(1, left * 2.5);
+diff --git a/client/src/world/render/renderer.ts b/client/src/world/render/renderer.ts
+index 6af7e29..105bc8f 100644
+--- a/client/src/world/render/renderer.ts
++++ b/client/src/world/render/renderer.ts
+@@ -21,6 +21,7 @@ import { RoomFxRenderer } from './github-fx';
+ import { Lighting } from './lighting';
+ import { Particles } from './particles';
+ import { carSprite, propSprite, shadowSprite } from './props';
++import { drawGun, drawMop, drawPool, vanSprite } from './hit-fx';
+ import { countBadge, fallbackIcon } from './shell-sprites';
+ import { decorateElevator, drawSeasonalLights, drawSeasonalWindow, seasonalCostume, seasonalFurniture } from './seasonal';
+ import { buildAreaVis, furnitureSprites, opaqueBounds, paintShell, toWallVis, WALL_MARGIN, wallItemOrigin, wallSprites, type AreaVis, type FurnVis, type WallVis } from './scene';
+@@ -33,6 +34,7 @@ const enum K {
+   Char,
+   Prop,
+   Car,
++  Van,
+ }
+ 
+ interface Ent {
+@@ -480,6 +482,8 @@ export class Renderer {
+     const view = { x0: vx0, y0: vy0, x1: vx1, y1: vy1 };
+     // alarme de CI: tom vermelho no piso (por baixo dos móveis e personagens)
+     this.roomFx.drawFloor(ctx, this.sim, now, view);
++    // cena do matador: poças de sangue no chão (por baixo dos móveis e personagens)
++    for (const p of this.sim.hit.pools) if (visible(p.x - 24, p.y - 12, 48, 24)) drawPool(ctx, p, now);
+ 
+     // ---- entidades ordenadas por profundidade
+     const ents = this.ents;
+@@ -560,6 +564,8 @@ export class Renderer {
+       }
+     }
+     for (const car of this.cars) if (visible(car.x - 24, car.y - 24, 48, 28)) push(K.Car, car.y, car, null, 1);
++    const van = this.sim.hit.van;
++    if (van && visible(van.x - 30, van.y - 30, 60, 34)) push(K.Van, van.y, null, null, 1);
+     ents.sort((a, b) => a.y - b.y || a.k - b.k);
+ 
+     if (layer) {
+@@ -616,6 +622,14 @@ export class Renderer {
+         case K.Car:
+           this.drawCar(e.ref as Car);
+           break;
++        case K.Van: {
++          const v = this.sim.hit.van;
++          if (v) {
++            const s = vanSprite(false);
++            ctx.drawImage(s.canvas, Math.round(v.x - s.ax), Math.round(v.y - s.ay));
++          }
++          break;
++        }
+       }
+     }
+     this.blitLayer(this.propsFront, vx0, vy0, vx1, vy1);
+@@ -1088,10 +1102,24 @@ export class Renderer {
+         sprite = null;
+       }
+     }
+-    if (sprite) {
++    if (sprite && ch.dead) {
++      // executado: caído de lado, a cabeça para o lado do tiro
++      ctx.save();
++      ctx.translate(x, y - 3);
++      ctx.rotate((ch.deadDir * Math.PI) / 2);
++      ctx.drawImage(sprite.canvas, -sprite.ax, -sprite.ay);
++      ctx.restore();
++      head.bx = x - 14;
++      head.by = y - 10;
++      head.bw = 28;
++      head.bh = 10;
++      head.y = y - 10;
++    } else if (sprite) {
+       const sx = x - sprite.ax;
+       const sy = y - sprite.ay;
+       ctx.drawImage(sprite.canvas, sx, sy);
++      if (ch.gun) drawGun(ctx, x, y, ch.dir, ch.flashUntil, now);
++      if (ch.mop) drawMop(ctx, x, y, ch.dir, now);
+       const b = opaqueBounds(sprite.canvas);
+       head.bx = sx + b.x;
+       head.by = sy + b.y;
+@@ -1242,6 +1270,11 @@ export class Renderer {
+       if (!head || !head.visible || now - e.at > 1500) continue;
+       if (e.kind === 'confetti') this.particles.confetti(head.x, head.y - 4);
+       else if (e.kind === 'sparkle') this.particles.sparkle(head.x, head.y + 4);
++      else if (e.kind === 'blood') {
++        // jorro forte no tiro, mais um pouco escorrendo
++        this.particles.blood(head.x, head.y + 9, e.dir, head.feetY + 1, 40);
++        this.particles.blood(head.x, head.y + 12, e.dir, head.feetY + 1, 18);
++      }
+       else if (e.kind === 'coins') {
+         const to = this.heads.get(e.toId);
+         if (to && to.visible) this.particles.coins(head.x, head.y + 2, to.x, to.y + 2);
+diff --git a/client/src/world/sim/character.ts b/client/src/world/sim/character.ts
+index dfcd7da..bacc9d1 100644
+--- a/client/src/world/sim/character.ts
++++ b/client/src/world/sim/character.ts
+@@ -118,6 +118,19 @@ export class Character {
+   /** Render: próxima pipoca que pula do balde (epoch ms). */
+   popcornAt = 0;
+ 
++  // cena do matador e do limpador (sim/hit.ts)
++  /** Executado: desenhado caído de lado. */
++  dead = false;
++  deadAt = 0;
++  /** Para que lado caiu (+1 = direita). */
++  deadDir: 1 | -1 = 1;
++  /** Arma na mão (Dwight). */
++  gun = false;
++  /** Clarão no cano até este instante. */
++  flashUntil = 0;
++  /** Esfregão e balde (Creed). */
++  mop = false;
++
+   constructor(info: AgentInfo, appearance: Appearance) {
+     this.id = info.id;
+     this.info = info;
+diff --git a/client/src/world/sim/hit.test.ts b/client/src/world/sim/hit.test.ts
+new file mode 100644
+index 0000000..c45ae8c
+--- /dev/null
++++ b/client/src/world/sim/hit.test.ts
+@@ -0,0 +1,188 @@
++// Cena do matador e do limpador: execução no lugar da saída, poça, van, limpeza e sala segura acesa.
++import { describe, expect, it } from 'vitest';
++import type { AgentInfo, OfficeSnapshot, RoomInfo } from '../../../../shared/types';
++import type { Appearance, ArtModule, RoomTheme } from '../../art/api';
++import { DEFAULT_WORLD_OPTIONS } from '../api';
++import { Sim } from './sim';
++import { HITMAN_ID } from './hit';
++
++const theme: RoomTheme = {
++  carpet: '#4f6d8f',
++  carpet2: '#486685',
++  wall: { base: '#e6e2da', trim: '#9a8f80', pattern: 'plain' },
++  accent: '#3f7fd8',
++  deskVariant: 'wood',
++  chairVariant: 'black',
++};
++
++const appearance: Appearance = {
++  skin: '#f0c8a0',
++  hair: '#3a2a20',
++  hairStyle: 'short',
++  eyes: '#222',
++  top: '#3f7fd8',
++  topAccent: '#fff',
++  topStyle: 'tshirt',
++  bottom: '#333',
++  shoes: '#111',
++  accessory: 'none',
++  accessoryColor: '#000',
++  lanyard: null,
++  look: 'm',
++};
++
++const art = {
++  appearanceFromSeed: () => appearance,
++  roomTheme: () => theme,
++} as unknown as ArtModule;
++
++const T0 = 1_700_000_000_000;
++
++function room(id: string, slot: number): RoomInfo {
++  return { id, name: id.replace('/', ''), path: id, slot, seed: slot * 99 + 7, createdAt: T0 };
++}
++
++function agent(id: string, roomId: string, status: AgentInfo['status'], extra: Partial<AgentInfo> = {}): AgentInfo {
++  return {
++    id,
++    kind: 'main',
++    roomId,
++    name: id,
++    look: 'f',
++    role: 'Agente principal',
++    sessionId: `s-${id}`,
++    account: '.claude',
++    status,
++    recent: [],
++    tasks: [],
++    startedAt: T0,
++    lastEventAt: T0,
++    statusSince: T0,
++    stats: { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 },
++    seed: id.length * 1234567,
++    ...extra,
++  };
++}
++
++function snap(rooms: RoomInfo[], agents: AgentInfo[], rev = 1): OfficeSnapshot {
++  return {
++    rev,
++    serverTime: T0,
++    rooms,
++    agents,
++    accounts: [{ id: '.claude', short: 'C', name: 'Conta C', color: '#f08a3c', configDir: '~/.claude', sessions: 1, usageStatus: 'ok' }],
++    meta: { demo: true, sources: [], startedAt: T0, version: 't' },
++  };
++}
++
++/** Avança a simulação em passos de 1/30 s. */
++function run(sim: Sim, clock: { now: number }, seconds: number, until?: () => boolean): void {
++  const steps = Math.round(seconds * 30);
++  for (let i = 0; i < steps; i++) {
++    clock.now += 1000 / 30;
++    sim.update(1 / 30, clock.now);
++    if (until?.()) return;
++  }
++}
++
++function newSim(): Sim {
++  return new Sim(art, () => ({ ...DEFAULT_WORLD_OPTIONS, liveliness: 'calm' }));
++}
++
++
++/** Sala /a com `ids` trabalhando, já sentados. */
++function office(ids: string[]): { sim: Sim; clock: { now: number } } {
++  const sim = newSim();
++  const clock = { now: T0 };
++  sim.applySnapshot(snap([room('/a', 0)], ids.map((id) => agent(id, '/a', 'working'))), clock.now);
++  run(sim, clock, 1);
++  return { sim, clock };
++}
++
++describe('cena do matador e do limpador', () => {
++  it('encerrada pelo escritório: não sai de elevador, o Dwight atira, fica a poça e ela some', () => {
++    const { sim, clock } = office(['ana', 'bia']);
++    sim.hit.mark('ana', clock.now);
++    sim.applySnapshot(snap([room('/a', 0)], [agent('ana', '/a', 'offline'), agent('bia', '/a', 'working')], 2), clock.now);
++    const ana = sim.chars.get('ana')!;
++    run(sim, clock, 30, () => ana.dead);
++    expect(ana.dead).toBe(true);
++    expect(sim.hit.pools.length).toBe(1);
++    expect([...sim.people()].some((c) => c.id === HITMAN_ID)).toBe(true);
++    expect(sim.effects.some((e) => e.kind === 'blood' && e.charId === 'ana')).toBe(true);
++    run(sim, clock, 5);
++    expect(sim.chars.has('ana')).toBe(false);
++    // a van chega, o Creed limpa e vai embora
++    run(sim, clock, 180, () => sim.hit.pools.length === 0 && !sim.hit.van);
++    expect(sim.hit.pools.length).toBe(0);
++    expect(sim.hit.van).toBeNull();
++    expect(sim.hit.hitman).toBeNull();
++    expect(sim.hit.cleaner).toBeNull();
++    expect(sim.chars.get('bia')!.gone).toBe(false);
++  });
++
++  it('sem marca: sai de elevador como sempre, sem tiro', () => {
++    const { sim, clock } = office(['ana', 'bia']);
++    sim.applySnapshot(snap([room('/a', 0)], [agent('ana', '/a', 'offline'), agent('bia', '/a', 'working')], 2), clock.now);
++    run(sim, clock, 30, () => !sim.chars.has('ana'));
++    expect(sim.chars.has('ana')).toBe(false);
++    expect(sim.hit.hitman).toBeNull();
++    expect(sim.hit.pools.length).toBe(0);
++  });
++
++  it('marca vencida (o encerrar falhou): nada de cena', () => {
++    const { sim, clock } = office(['ana', 'bia']);
++    sim.hit.mark('ana', clock.now);
++    run(sim, clock, 31);
++    sim.applySnapshot(snap([room('/a', 0)], [agent('ana', '/a', 'offline'), agent('bia', '/a', 'working')], 2), clock.now);
++    run(sim, clock, 30, () => !sim.chars.has('ana'));
++    expect(sim.chars.get('ana')?.dead ?? false).toBe(false);
++    expect(sim.hit.pools.length).toBe(0);
++  });
++
++  it('último da sala: a sala fica acesa até a limpeza e depois apaga', () => {
++    const { sim, clock } = office(['ana']);
++    sim.hit.mark('ana', clock.now);
++    sim.applySnapshot(snap([], [agent('ana', '/a', 'offline')], 2), clock.now);
++    const r = sim.rooms.get('/a')!;
++    run(sim, clock, 30, () => sim.hit.pools.length > 0 && !sim.chars.has('ana'));
++    expect(sim.chars.has('ana')).toBe(false);
++    run(sim, clock, 8);
++    expect(r.lightOn).toBe(true);
++    expect(r.phase).toBe('ready');
++    run(sim, clock, 180, () => sim.hit.pools.length === 0);
++    expect(sim.hit.pools.length).toBe(0);
++    run(sim, clock, 10);
++    expect(r.lightOn).toBe(false);
++  });
++
++  it('dois Encerrar seguidos: dois tiros, duas poças, uma viagem limpa as duas', () => {
++    const { sim, clock } = office(['ana', 'bia', 'caio']);
++    sim.hit.mark('ana', clock.now);
++    sim.hit.mark('bia', clock.now);
++    sim.applySnapshot(snap([room('/a', 0)], [agent('ana', '/a', 'offline'), agent('bia', '/a', 'offline'), agent('caio', '/a', 'working')], 2), clock.now);
++    let most = 0;
++    run(sim, clock, 60, () => {
++      most = Math.max(most, sim.hit.pools.length);
++      return most === 2;
++    });
++    expect(most).toBe(2);
++    run(sim, clock, 200, () => sim.hit.pools.length === 0 && !sim.hit.van);
++    expect(sim.hit.pools.length).toBe(0);
++    expect(sim.chars.has('ana')).toBe(false);
++    expect(sim.chars.has('bia')).toBe(false);
++  });
++
++  it('aba oculta no meio da cena: tudo some e nada fica preso', () => {
++    const { sim, clock } = office(['ana', 'bia']);
++    sim.hit.mark('ana', clock.now);
++    sim.applySnapshot(snap([room('/a', 0)], [agent('ana', '/a', 'offline'), agent('bia', '/a', 'working')], 2), clock.now);
++    run(sim, clock, 3);
++    sim.fastForward(clock.now);
++    expect(sim.chars.has('ana')).toBe(false);
++    expect(sim.hit.hitman).toBeNull();
++    expect(sim.hit.pools.length).toBe(0);
++    run(sim, clock, 2);
++    expect(sim.chars.get('bia')!.gone).toBe(false);
++  });
++});
+diff --git a/client/src/world/sim/hit.ts b/client/src/world/sim/hit.ts
+new file mode 100644
+index 0000000..976a58e
+--- /dev/null
++++ b/client/src/world/sim/hit.ts
+@@ -0,0 +1,543 @@
++// Cena do matador e do limpador (docs/superpowers/specs/2026-12-08-matador-limpador-design.md): quando o Vini
++// encerra uma sessão pelo escritório, o Dwight sobe, executa o personagem (sangue e poça no chão) e vai embora;
++// depois uma van traz o Creed, que entra, esfrega cada poça e vai embora. Os atores são Characters fora de
++// `Sim.chars` (como o visitante): não vêm do snapshot, não reservam lugar e não entram na vida social.
++// Tudo aqui é só do navegador: recarregar a página ou voltar de uma aba oculta descarta a cena.
++import type { AgentInfo } from '../../../../shared/types';
++import type { Appearance } from '../../art/api';
++import { hash32 } from '../../../../shared/hash';
++import { BUILDING_H, CORRIDOR_Y, TILE, WALK_SPEED } from '../constants';
++import { layoutExterior } from '../layout/exterior';
++import { dirOf, facing, type Character } from './character';
++import type { Sim } from './sim';
++import type { Step } from './steps';
++
++/** Prefixo dos ids dos atores da cena (nunca um agente: não clicável, fora da lista). */
++export const SCENE_PREFIX = 'cena:';
++export const HITMAN_ID = 'cena:dwight';
++export const CLEANER_ID = 'cena:creed';
++
++/** Quanto tempo a marca de "executar" espera a sessão sumir do snapshot. */
++export const MARK_MS = 30_000;
++/** Quanto a vítima espera pelo tiro; depois só some (a cena falhou, nada fica preso). */
++export const VICTIM_WAIT_MS = 40_000;
++/** Corpo caído no chão antes de sumir. */
++export const BODY_MS = 2_200;
++/** Tempo esfregando cada poça. */
++export const CLEAN_MS = 4_500;
++/** A van sai depois do tiro. */
++export const VAN_DELAY_MS = 3_000;
++export const VAN_SPEED = 70;
++/** Segurança: um ator que passa disto em cena vai embora (e as poças que sobrarem somem). */
++const ACTOR_MAX_MS = 150_000;
++/** Pausa "subindo de elevador" entre a porta do prédio e o andar da poça. */
++const LOBBY_MS = 1_200;
++
++export interface ScenePool {
++  id: number;
++  roomId: string;
++  floor: number;
++  /** Centro da poça (px de mundo). */
++  x: number;
++  y: number;
++  seed: number;
++  bornAt: number;
++  /** Quando o Creed começou a esfregar (null = ainda suja). */
++  cleanAt: number | null;
++}
++
++export interface SceneVan {
++  phase: 'arriving' | 'parked' | 'leaving';
++  x: number;
++  y: number;
++  stopX: number;
++  endX: number;
++}
++
++interface Victim {
++  ch: Character;
++  roomId: string;
++  floor: number;
++  shot: boolean;
++}
++
++type CleanerPhase = 'none' | 'walkIn' | 'lobby' | 'inside' | 'walkOut';
++
++/** Tamanho da poça (0–1): cresce no primeiro segundo e meio, encolhe enquanto o Creed esfrega. */
++export function poolScale(p: ScenePool, now: number): number {
++  const grow = Math.min(1, Math.max(0, (now - p.bornAt) / 1_500));
++  if (p.cleanAt === null) return grow;
++  const left = 1 - Math.min(1, Math.max(0, (now - p.cleanAt) / CLEAN_MS));
++  return grow * left;
++}
++
++/** AgentInfo mínimo de um ator (só para desenhar). */
++export function actorInfo(id: string, name: string, roomId: string, now: number): AgentInfo {
++  return {
++    id,
++    kind: 'main',
++    provider: 'claude',
++    roomId,
++    name,
++    look: 'm',
++    role: name,
++    sessionId: id,
++    account: '',
++    status: 'working',
++    recent: [],
++    tasks: [],
++    startedAt: now,
++    lastEventAt: now,
++    statusSince: now,
++    stats: { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 },
++    seed: hash32(id),
++  };
++}
++
++/** Dwight: camisa mostarda com gravata, óculos, cabelo repartido. */
++export const DWIGHT_LOOK: Partial<Appearance> = {
++  skin: '#f1cfa8',
++  hair: '#6b4a2b',
++  hairStyle: 'side_part',
++  eyes: '#3a2a1a',
++  top: '#d4b04a',
++  topAccent: '#7a3b2a',
++  topStyle: 'shirt_tie',
++  bottom: '#4a4238',
++  shoes: '#2a2420',
++  accessory: 'glasses',
++  accessoryColor: '#2a2a2a',
++  lanyard: null,
++  look: 'm',
++  facialHair: 'none',
++  bottomStyle: 'pants',
++};
++
++/** Creed: macacão cinza-azulado de limpeza, boné, cabelo grisalho. */
++export const CREED_LOOK: Partial<Appearance> = {
++  skin: '#eac3a0',
++  hair: '#c9c9c9',
++  hairStyle: 'wavy',
++  eyes: '#3a3a3a',
++  top: '#5d7a92',
++  topAccent: '#ffd23f',
++  topStyle: 'jacket',
++  bottom: '#5d7a92',
++  shoes: '#1f1f1f',
++  accessory: 'cap',
++  accessoryColor: '#2f4f6a',
++  lanyard: null,
++  look: 'm',
++  facialHair: 'stubble',
++  bottomStyle: 'pants',
++};
++
++export class HitScene {
++  private readonly marks = new Map<string, number>();
++  private readonly victims = new Map<string, Victim>();
++  /** Ids das vítimas esperando o Dwight, na ordem do Encerrar. */
++  private readonly targets: string[] = [];
++  hitman: Character | null = null;
++  private hitmanFloor = 0;
++  private hitmanSince = 0;
++  cleaner: Character | null = null;
++  private cleanerPhase: CleanerPhase = 'none';
++  private cleanerFloor = 0;
++  private cleanerSince = 0;
++  private lobbyUntil = 0;
++  /** Caminho a pé na rua (px de mundo) e o que fazer ao chegar. */
++  private walk: { pts: { x: number; y: number }[]; i: number; done: () => void } | null = null;
++  pools: ScenePool[] = [];
++  van: SceneVan | null = null;
++  private vanDueAt = 0;
++  private seq = 0;
++  private now = 0;
++
++  constructor(private readonly sim: Sim) {}
++
++  /** O Vini clicou Encerrar: quando esta sessão sumir, ela é executada (no lugar de sair de elevador). */
++  mark(agentId: string, now: number): void {
++    this.marks.set(agentId, now + MARK_MS);
++  }
++
++  /** Consome a marca, se ainda vale. */
++  claim(agentId: string, now: number): boolean {
++    const until = this.marks.get(agentId);
++    if (until === undefined) return false;
++    this.marks.delete(agentId);
++    return now <= until;
++  }
++
++  isVictim(agentId: string): boolean {
++    return this.victims.has(agentId);
++  }
++
++  /** Sala que não pode apagar nem desmontar: tem poça ou vítima esperando. */
++  holdsRoom(roomId: string): boolean {
++    if (this.pools.some((p) => p.roomId === roomId)) return true;
++    for (const v of this.victims.values()) if (v.roomId === roomId) return true;
++    return false;
++  }
++
++  /** Os atores visíveis agora (Dwight, Creed dentro do prédio ou andando na rua). */
++  *actors(): IterableIterator<Character> {
++    if (this.hitman && !this.hitman.gone) yield this.hitman;
++    if (this.cleaner && !this.cleaner.gone && this.cleanerPhase !== 'lobby' && this.cleanerPhase !== 'none') yield this.cleaner;
++  }
++
++  /** Passos da vítima no lugar da saída de elevador: espera o tiro, cai, some. */
++  victimSteps(ch: Character, now: number): Step[] {
++    let v = this.victims.get(ch.id);
++    if (!v) {
++      v = { ch, roomId: ch.roomId, floor: 0, shot: false };
++      this.victims.set(ch.id, v);
++      this.targets.push(ch.id);
++    }
++    const victim = v;
++    void now;
++    return [
++      { t: 'until', cond: () => victim.shot, minMs: 0, maxMs: VICTIM_WAIT_MS, pose: 'stand' },
++      {
++        t: 'do',
++        fn: () => {
++          // sem tiro (a cena falhou): some sem sangue
++          if (!victim.shot) ch.alpha = 0;
++        },
++      },
++      { t: 'until', cond: () => !victim.shot, minMs: 0, maxMs: BODY_MS, pose: 'stand' },
++      {
++        t: 'do',
++        fn: () => {
++          this.victims.delete(ch.id);
++          const i = this.targets.indexOf(ch.id);
++          if (i >= 0) this.targets.splice(i, 1);
++        },
++      },
++      { t: 'remove' },
++    ];
++  }
++
++  update(dt: number, now: number): void {
++    this.now = now;
++    for (const [id, until] of this.marks) if (now > until) this.marks.delete(id);
++    this.updateHitman(dt, now);
++    this.updateVan(dt, now);
++    this.updateCleaner(dt, now);
++  }
++
++  /** Descarta a cena (aba oculta, timelapse): ninguém fica preso, nada fica sujo. */
++  reset(): void {
++    for (const v of this.victims.values()) v.ch.alpha = 0;
++    this.victims.clear();
++    this.targets.length = 0;
++    this.hitman = null;
++    this.cleaner = null;
++    this.cleanerPhase = 'none';
++    this.walk = null;
++    this.pools = [];
++    this.van = null;
++    this.vanDueAt = 0;
++  }
++
++  // ------------------------------------------------------------------ Dwight
++
++  private updateHitman(dt: number, now: number): void {
++    if (!this.hitman) {
++      const v = this.nextTarget();
++      if (!v) return;
++      const ch = this.sim.spawnActor(HITMAN_ID, 'Dwight', DWIGHT_LOOK, v.roomId, now);
++      if (!ch) {
++        // sem elevador (não deveria acontecer): as vítimas só somem
++        this.targets.length = 0;
++        return;
++      }
++      this.hitman = ch;
++      this.hitmanFloor = v.floor;
++      this.hitmanSince = now;
++      this.planHit(ch);
++    }
++    const ch = this.hitman;
++    this.sim.runActor(ch, dt, now);
++    if (now - this.hitmanSince > ACTOR_MAX_MS) ch.gone = true;
++    if (ch.gone) this.hitman = null;
++  }
++
++  private nextTarget(): Victim | null {
++    while (this.targets.length) {
++      const v = this.victims.get(this.targets[0]);
++      if (v && !v.shot && !v.ch.gone) return v;
++      this.targets.shift();
++    }
++    return null;
++  }
++
++  /** Próximo alvo no mesmo andar; senão vai embora (e volta pelo elevador do outro andar). */
++  private planHit(ch: Character): void {
++    const v = this.nextTarget();
++    if (!v || v.floor !== this.hitmanFloor) {
++      ch.gun = false;
++      ch.queue.push(...this.sim.exitSteps(ch));
++      return;
++    }
++    ch.roomId = v.roomId;
++    const t = this.sim.besideOf(v.ch, ch);
++    ch.queue.push(
++      { t: 'go', tx: t.x, ty: t.y, run: true },
++      {
++        t: 'do',
++        fn: () => {
++          ch.dir = facing(ch.x, ch.y, v.ch.x, v.ch.y);
++          v.ch.dir = facing(v.ch.x, v.ch.y, ch.x, ch.y);
++          ch.gun = true;
++        },
++      },
++      { t: 'act', pose: 'use', ms: 750 },
++      { t: 'do', fn: () => this.shoot(v, ch) },
++      { t: 'act', pose: 'use', ms: 450 },
++      { t: 'act', pose: 'drink', ms: 900 },
++      {
++        t: 'do',
++        fn: () => {
++          const i = this.targets.indexOf(v.ch.id);
++          if (i >= 0) this.targets.splice(i, 1);
++          this.planHit(ch);
++        },
++      },
++    );
++  }
++
++  private shoot(v: Victim, hitman: Character): void {
++    if (v.shot || v.ch.gone) return;
++    const now = this.now;
++    v.shot = true;
++    const away: 1 | -1 = v.ch.x >= hitman.x ? 1 : -1;
++    v.ch.dead = true;
++    v.ch.deadAt = now;
++    v.ch.deadDir = away;
++    v.ch.icon = null;
++    v.ch.bubbleText = null;
++    hitman.flashUntil = now + 160;
++    hitman.showBubble('💥', 'BANG!', 1_400, now);
++    this.sim.pushEffect({ kind: 'blood', charId: v.ch.id, dir: away, at: now });
++    this.pools.push({
++      id: ++this.seq,
++      roomId: v.roomId,
++      floor: v.floor,
++      x: v.ch.x + away * 7,
++      y: v.ch.y + 1,
++      seed: hash32(`${v.ch.id}:${now}`),
++      bornAt: now,
++      cleanAt: null,
++    });
++    if (!this.van && this.cleanerPhase === 'none' && !this.vanDueAt) this.vanDueAt = now + VAN_DELAY_MS;
++  }
++
++  // ------------------------------------------------------------------ van
++
++  private street(): { laneY: number; startX: number; stopX: number; endX: number; entry: { x: number; y: number }[] } {
++    const ext = layoutExterior(this.sim.building.cols);
++    const lane = ext.lanes.find((l) => l.dir === 1) ?? ext.lanes[0];
++    const startX = ext.bounds.x * TILE - 40;
++    const endX = (ext.bounds.x + ext.bounds.w) * TILE + 40;
++    // a entrada principal fica a oeste do térreo: calçada da rua, caminho subindo, porta do lobby
++    const south = BUILDING_H;
++    const entryY = CORRIDOR_Y;
++    const pathX = -2 * TILE;
++    const stopX = pathX + 2;
++    const entry = [
++      { x: pathX, y: (south + 2) * TILE + 6 },
++      { x: pathX, y: (entryY + 2) * TILE + 4 },
++      { x: 4, y: (entryY + 2) * TILE + 4 },
++    ];
++    return { laneY: lane ? lane.y : (south + 5) * TILE, startX, stopX, endX, entry };
++  }
++
++  private updateVan(dt: number, now: number): void {
++    if (!this.van) {
++      if (!this.vanDueAt || now < this.vanDueAt || !this.pools.length) return;
++      const s = this.street();
++      this.van = { phase: 'arriving', x: s.startX, y: s.laneY, stopX: s.stopX, endX: s.endX };
++      this.vanDueAt = 0;
++    }
++    const van = this.van;
++    const step = VAN_SPEED * Math.min(dt, 0.1);
++    if (van.phase === 'arriving') {
++      // freia chegando
++      const left = van.stopX - van.x;
++      van.x += Math.min(left, Math.max(step * 0.25, step * Math.min(1, left / 60)));
++      if (van.stopX - van.x <= 0.5) {
++        van.x = van.stopX;
++        van.phase = 'parked';
++        this.cleanerWalkIn(now);
++      }
++    } else if (van.phase === 'leaving') {
++      van.x += step;
++      if (van.x > van.endX) this.van = null;
++    }
++  }
++
++  // ------------------------------------------------------------------ Creed
++
++  private cleanerWalkIn(now: number): void {
++    const van = this.van;
++    if (!van) return;
++    const s = this.street();
++    const ch = this.sim.makeActor(CLEANER_ID, 'Creed', CREED_LOOK, this.pools[0]?.roomId ?? '', now);
++    if (!ch) {
++      this.giveUp();
++      return;
++    }
++    ch.x = van.x - 4;
++    ch.y = van.y - 7;
++    this.cleaner = ch;
++    this.cleanerSince = now;
++    this.cleanerPhase = 'walkIn';
++    this.walk = {
++      pts: s.entry,
++      i: 0,
++      done: () => {
++        this.cleanerPhase = 'lobby';
++        this.lobbyUntil = this.now + LOBBY_MS;
++      },
++    };
++  }
++
++  private updateCleaner(dt: number, now: number): void {
++    const phase = this.cleanerPhase;
++    if (phase === 'none') return;
++    if (now - this.cleanerSince > ACTOR_MAX_MS && phase === 'inside') {
++      // segurança: limpa o que sobrou e vai embora
++      this.pools = [];
++      if (this.cleaner) this.cleaner.gone = true;
++    }
++    if (phase === 'walkIn' || phase === 'walkOut') {
++      this.stepWalk(dt);
++      return;
++    }
++    if (phase === 'lobby') {
++      if (now < this.lobbyUntil) return;
++      this.enterFloor(now);
++      return;
++    }
++    const ch = this.cleaner;
++    if (!ch) return;
++    this.sim.runActor(ch, dt, now);
++    if (!ch.gone) return;
++    // saiu pelo elevador: outra poça em outro andar ou volta para a van
++    if (this.pools.length) {
++      this.cleanerPhase = 'lobby';
++      this.lobbyUntil = now + LOBBY_MS;
++      return;
++    }
++    this.walkOut(now);
++  }
++
++  /** Surge do elevador do andar da próxima poça e começa a esfregar. */
++  private enterFloor(now: number): void {
++    const p = this.pools[0];
++    if (!p) {
++      this.walkOut(now);
++      return;
++    }
++    const ch = this.sim.spawnActor(CLEANER_ID, 'Creed', CREED_LOOK, p.roomId, now);
++    if (!ch) {
++      this.giveUp();
++      return;
++    }
++    this.cleaner = ch;
++    this.cleanerFloor = p.floor;
++    this.cleanerPhase = 'inside';
++    this.planClean(ch);
++  }
++
++  private planClean(ch: Character): void {
++    const p = this.pools.find((q) => q.floor === this.cleanerFloor && q.cleanAt === null);
++    if (!p) {
++      ch.mop = false;
++      ch.queue.push(...this.sim.exitSteps(ch));
++      return;
++    }
++    ch.roomId = p.roomId;
++    ch.queue.push(
++      { t: 'go', tx: Math.floor((p.x + 9) / TILE), ty: Math.floor(p.y / TILE), fx: p.x + 9, fy: p.y + 1, dir: 'left' },
++      {
++        t: 'do',
++        fn: () => {
++          ch.dir = 'left';
++          ch.mop = true;
++          p.cleanAt = this.now;
++        },
++      },
++      { t: 'act', pose: 'use', ms: CLEAN_MS, dir: 'left' },
++      {
++        t: 'do',
++        fn: () => {
++          this.pools = this.pools.filter((q) => q !== p);
++          this.planClean(ch);
++        },
++      },
++    );
++  }
++
++  private walkOut(now: number): void {
++    const van = this.van;
++    const s = this.street();
++    const ch = this.sim.makeActor(CLEANER_ID, 'Creed', CREED_LOOK, '', now);
++    if (!ch || !van) {
++      this.finishCleaner();
++      return;
++    }
++    const pts = [...s.entry].reverse();
++    ch.x = pts[0].x;
++    ch.y = pts[0].y;
++    pts.push({ x: van.x - 4, y: van.y - 7 });
++    this.cleaner = ch;
++    this.cleanerPhase = 'walkOut';
++    this.walk = { pts, i: 1, done: () => this.finishCleaner() };
++  }
++
++  private finishCleaner(): void {
++    this.cleaner = null;
++    this.cleanerPhase = 'none';
++    this.walk = null;
++    if (this.van) this.van.phase = 'leaving';
++    // novas poças enquanto ia embora: outra viagem
++    if (this.pools.length) this.vanDueAt = this.now + VAN_DELAY_MS;
++  }
++
++  private giveUp(): void {
++    this.pools = [];
++    this.finishCleaner();
++  }
++
++  /** Anda na rua (fora da grade do prédio) de ponto em ponto. */
++  private stepWalk(dt: number): void {
++    const ch = this.cleaner;
++    const w = this.walk;
++    if (!ch || !w) return;
++    ch.animT += dt * 1000;
++    let budget = WALK_SPEED * Math.min(dt, 0.1);
++    while (budget > 0 && w.i < w.pts.length) {
++      const p = w.pts[w.i];
++      const dx = p.x - ch.x;
++      const dy = p.y - ch.y;
++      const d = Math.hypot(dx, dy);
++      if (d > 0.001) ch.dir = dirOf(dx, dy, ch.dir);
++      if (d <= budget) {
++        ch.x = p.x;
++        ch.y = p.y;
++        budget -= d;
++        w.i++;
++      } else {
++        ch.x += (dx / d) * budget;
++        ch.y += (dy / d) * budget;
++        budget = 0;
++      }
++    }
++    ch.setPose('walk', 'none');
++    if (w.i >= w.pts.length) {
++      ch.setPose('stand', 'none');
++      w.done();
++    }
++  }
++}
+diff --git a/client/src/world/sim/sim.ts b/client/src/world/sim/sim.ts
+index 5e2b83c..a66a7a9 100644
+--- a/client/src/world/sim/sim.ts
++++ b/client/src/world/sim/sim.ts
+@@ -2,7 +2,7 @@
+ // planeja comportamentos e executa as filas de passos a cada frame.
+ import { partsKey } from '../../../../shared/appearance';
+ import type { AgentInfo, AgentStatus, OfficeSnapshot, Provider, RoomInfo } from '../../../../shared/types';
+-import type { ArtModule, Dir, RoomTheme } from '../../art/api';
++import type { Appearance, ArtModule, Dir, RoomTheme } from '../../art/api';
+ import type { WorldOptions } from '../api';
+ import { COL_W, COMPACT_DELAY_MS, DISMANTLE_DELAY_MS, FOOT_DX, FOOT_DY, MISSING_DEBOUNCE_MS, RUN_SPEED, TILE, WALK_SPEED } from '../constants';
+ import { assembleBuilding, type BuildingLayout } from '../layout/building';
+@@ -37,6 +37,7 @@ import { countShells, latestShellDone, shellLabel, shellStage, shellWaitSince, s
+ import { SpotRegistry } from './spots';
+ import type { Step } from './steps';
+ import { EXIT_RADIUS, NO_INTENT, stepFree, tileAt, VISITOR_LANYARD, type VisitorIntent } from './visitor';
++import { actorInfo, HitScene } from './hit';
+ import { tr } from '../../../../shared/i18n';
+ 
+ /**
+@@ -46,7 +47,9 @@ import { tr } from '../../../../shared/i18n';
+ export type WorldEffect =
+   | { kind: 'confetti'; charId: string; at: number }
+   | { kind: 'coins'; charId: string; toId: string; at: number }
+-  | { kind: 'sparkle'; charId: string; at: number };
++  | { kind: 'sparkle'; charId: string; at: number }
++  /** Tiro da cena do matador: jorro de sangue saindo do personagem para o lado `dir`. */
++  | { kind: 'blood'; charId: string; dir: 1 | -1; at: number };
+ 
+ export { SHELL_DONE_TOOL } from './shell';
+ 
+@@ -142,6 +145,8 @@ export class Sim {
+   readonly visit: boolean;
+   /** Visita: o meu personagem (fora de `chars`: nem snapshot, nem vida social, nem lugar reservado). */
+   visitor: Character | null = null;
++  /** Cena do matador e do limpador (Encerrar pelo escritório). */
++  readonly hit = new HitScene(this);
+   /** Visita: para onde o teclado manda o visitante. */
+   visitorIntent: VisitorIntent = { ...NO_INTENT };
+   /** Visita: as luzes do prédio (aplicadas a cada snapshot e a cada segundo). */
+@@ -621,6 +626,7 @@ export class Sim {
+       this.runCharacter(ch, dt, now);
+     }
+     if (this.visitor) this.runVisitor(this.visitor, dt, now);
++    this.hit.update(dt, now);
+     for (const [id, ch] of this.chars) {
+       if (ch.gone) {
+         this.spots.releaseAll(id);
+@@ -667,6 +673,11 @@ export class Sim {
+         dirty = true;
+       }
+       if (!room.listed && (room.phase === 'ready' || room.phase === 'building')) {
++        // cena do matador: sangue no chão ou vítima esperando segura a sala acesa
++        if (this.hit.holdsRoom(room.id)) {
++          room.readyToDismantleAt = 0;
++          continue;
++        }
+         const occupants = this.occupants(room);
+         // segurança: sala sem ninguém e luz acesa sem ninguém para apagar
+         if (occupants === 0 && room.lightOn && !this.switchClaimValid(room) && now - room.unlistedAt > 2500) room.setLight(false, now);
+@@ -1414,6 +1425,11 @@ export class Sim {
+     if (ch.gathering) this.social.leave(ch, now);
+     const steps: Step[] = [];
+     this.pushLeave(ch, steps);
++    // encerrada pelo escritório: espera o Dwight em vez de sair de elevador
++    if (ch.info.kind === 'main' && (this.hit.isVictim(ch.id) || this.hit.claim(ch.id, now))) {
++      ch.queue.push(...steps, ...this.hit.victimSteps(ch, now));
++      return true;
++    }
+     const room = this.rooms.get(ch.roomId);
+     if (room && room.present && room.lightOn && !this.switchClaimValid(room) && isLastInRoom(room.id, ch.id, this.chars.values())) {
+       const sw = room.layout.spots.find((p) => p.kind === 'switch');
+@@ -1771,6 +1787,76 @@ export class Sim {
+   *people(): IterableIterator<Character> {
+     yield* this.chars.values();
+     if (this.visitor && !this.visitor.gone) yield this.visitor;
++    yield* this.hit.actors();
++  }
++
++  // =================================================================== cena do matador (sim/hit.ts)
++
++  /** Um ator da cena com aparência fixa (sobre a do seed), fora de `chars`. Não posicionado. */
++  makeActor(id: string, name: string, look: Partial<Appearance>, roomId: string, now: number): Character | null {
++    const info = actorInfo(id, name, roomId, now);
++    let appearance: Appearance;
++    try {
++      appearance = { ...this.art.appearanceFromSeed(info.seed, { look: 'm', sub: false }), ...look };
++    } catch {
++      return null;
++    }
++    return new Character(info, appearance);
++  }
++
++  /** Um ator que surge do elevador do andar da sala `roomId`. */
++  spawnActor(id: string, name: string, look: Partial<Appearance>, roomId: string, now: number): Character | null {
++    const ch = this.makeActor(id, name, look, roomId, now);
++    if (!ch) return null;
++    const el = this.elevators.find((e) => this.spots.get(e.spotId));
++    const spot = el ? this.spots.get(el.spotId) : undefined;
++    if (!el || !spot) return null;
++    ch.placeAtTile(spot.tx, spot.ty);
++    ch.x = spot.x;
++    ch.y = spot.y - 6;
++    ch.dir = 'down';
++    ch.alpha = 0;
++    ch.inside = true;
++    ch.arriving = true;
++    ch.hiddenUntil = el.reserveAppear(now);
++    ch.queue.push({ t: 'elevOut', elev: el.index, phase: 0 });
++    return ch;
++  }
++
++  /** Roda a fila de passos de um ator (sem planejador: quem planeja é a cena). */
++  runActor(ch: Character, dt: number, now: number): void {
++    ch.animT += dt * 1000;
++    if (ch.icon && now >= ch.iconUntil) ch.icon = null;
++    if (!ch.step) {
++      ch.step = ch.queue.shift() ?? null;
++      ch.stepT = 0;
++      ch.stepStarted = false;
++    }
++    if (ch.step) {
++      const done = this.runStep(ch, ch.step, dt, now);
++      ch.stepT += dt * 1000;
++      if (done) ch.step = null;
++      if (ch.arriving && !ch.step && !ch.queue.length) ch.arriving = false;
++      return;
++    }
++    ch.setPose('stand', 'none');
++  }
++
++  /** Passos para um ator ir embora pelo elevador do andar dele. */
++  exitSteps(ch: Character): Step[] {
++    const el = this.pickElevator(ch);
++    const es = this.spots.get(el.spotId);
++    if (!es) return [{ t: 'remove' }];
++    return [
++      { t: 'go', tx: es.tx, ty: es.ty, fx: es.tx * TILE + FOOT_DX + (es.x - (es.tx * TILE + FOOT_DX)) * 0.5, fy: es.ty * TILE + FOOT_DY - 2, dir: 'up' },
++      { t: 'elevIn', elev: el.index, phase: 0 },
++      { t: 'remove' },
++    ];
++  }
++
++  /** Tile caminhável ao lado de alguém (para o Dwight parar do lado do alvo). */
++  besideOf(target: Character, from: Character): { x: number; y: number } {
++    return this.besideTile(target, from);
+   }
+ 
+   /** Um personagem desenhado pelo id (agente ou o visitante). */
+@@ -1913,6 +1999,8 @@ export class Sim {
+   /** Avança tudo instantaneamente para os destinos (usado ao voltar de uma aba oculta). */
+   fastForward(now: number): void {
+     this.now = now;
++    // a cena do matador não sobrevive à aba oculta: vítimas e poças somem
++    this.hit.reset();
+     for (const room of this.rooms.values()) {
+       if (room.phase === 'building') room.setPhase('ready', now - 10_000);
+       if (room.phase === 'dismantling') room.setPhase('gone', now);
+diff --git a/server/http/pty.ts b/server/http/pty.ts
+index 29126db..738b3b5 100644
+--- a/server/http/pty.ts
++++ b/server/http/pty.ts
+@@ -1,6 +1,6 @@
+ // Rotas do terminal interativo (PtyManager, server/pty/manager.ts):
+ //   GET  /api/pty                      estado do recurso e terminais abertos
+-//   POST /api/pty                      {cwd, account?, cols?, rows?}: sessão nova do Claude Code
++//   POST /api/pty                      {cwd, account?, cols?, rows?, resume?}: sessão nova do Claude Code (ou retomando uma conversa)
+ //   GET  /api/pty/:id/stream           SSE: reset (tela guardada) | data | exit
+ //   POST /api/pty/:id/input|resize|close
+ //   POST /api/agents/:id/stop          encerra o agente (aqui ou noutro terminal)
+@@ -85,7 +85,7 @@ export function createPtyRoutes(ptys: PtyManager): (req: IncomingMessage, res: S
+       if (method === 'GET') return sendJson(res, 200, { status: ptys.status(), ptys: ptys.list() });
+       if (method !== 'POST') return notAllowed(res, 'GET, POST');
+       const body = (await readJson(req)) as Record<string, unknown>;
+-      return sendJson(res, 201, ptys.create({ cwd: body?.cwd, account: body?.account, cols: body?.cols, rows: body?.rows }));
++      return sendJson(res, 201, ptys.create({ cwd: body?.cwd, account: body?.account, cols: body?.cols, rows: body?.rows, resume: body?.resume }));
+     }
+     const id = decode(rawId);
+     if (act === 'stream') {
+diff --git a/server/pty/manager.ts b/server/pty/manager.ts
+index 7511dd0..e024295 100644
+--- a/server/pty/manager.ts
++++ b/server/pty/manager.ts
+@@ -245,8 +245,10 @@ export class PtyManager {
+   }
+ 
+   /** Abre uma sessão nova do Claude Code na pasta (`cwd` absoluto), na conta pedida (ou na padrão). */
+-  create(p: { cwd: unknown; account?: unknown; cols?: unknown; rows?: unknown }): PtyInfo {
+-    return this.spawn(this.plan(p, this.takeovers.size));
++  create(p: { cwd: unknown; account?: unknown; cols?: unknown; rows?: unknown; resume?: unknown }): PtyInfo {
++    // `resume`: retoma uma conversa existente (id de sessão do Claude Code), ex.: reabrir depois de reiniciar
++    const resume = typeof p.resume === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.resume) ? p.resume : undefined;
++    return this.spawn(this.plan(p, this.takeovers.size), resume ? { resume } : {});
+   }
+ 
+   /**

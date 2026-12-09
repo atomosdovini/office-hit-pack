@@ -24,13 +24,13 @@ node install.mjs ~/agentic-office --uninstall           # clean rollback
 Then `npm run build`, restart the server and hard-reload the tab (Ctrl+Shift+R, a stale tab keeps the old code).
 To use it: click a character → Open terminal → **Encerrar** → Confirm.
 
-Requires Node ≥ 22.12 and a git checkout of Agentic Office **v1.0.3** (commit `0ebe5d6`). On other versions run `--check` first;
-if the patch doesn't apply, open an issue with your version.
+Requires Node ≥ 22.12 and a git checkout of **Habblaud v1.0.7** (commit `3a3d32f`) or **Agentic Office v1.0.3** (commit `0ebe5d6`).
+The installer picks the matching patch by itself. On other versions run `--check` first; if nothing applies, open an issue with your version.
 
 ## What the patch touches
 `client/src/world/sim/hit.ts` (the scene), `render/hit-fx.ts` (pool, gun, mop, van), small hooks in `sim.ts`, `renderer.ts`,
 `particles.ts`, `character.ts`, `ui/pty.ts`, `ui/ptyapi.ts`, `ui/index.ts`, `world/api.ts`, `world/index.ts`, and a `resume` option
-on `POST /api/pty`. Everything is in `patches/hit-scene.patch`; read it before you apply it.
+on `POST /api/pty`. Everything is in `patches/*.patch` (one per supported version; the Habblaud one is single-floor); read it before you apply it.
 
 ## Landing page
 `docs/index.html` is a single static file (GitHub Pages: source = `main` branch, `/docs` folder).
