@@ -91,8 +91,8 @@ code{background:#0c0b10;border:1px solid var(--line);padding:1px 5px;font-size:.
 <p class="lead" data-l="pt">Clique em <b>Encerrar</b> no seu escritório Habblaud. Um matador entra e atira no personagem, o sangue jorra, e depois uma van chega e um limpador esfrega o chão. A sessão real continua encerrando na hora.</p>
 <div class="cta"><a class="btn" href="#install"><span data-l="en">Install in 1 minute</span><span data-l="pt">Instalar em 1 minuto</span></a><a class="btn alt" href="#faq"><span data-l="en">FAQ</span><span data-l="pt">Dúvidas</span></a></div>
 </div>
-<div class="stage"><canvas id="demo" width="240" height="150" aria-label="Animated pixel art of the scene"></canvas>
-<div class="cap"><span id="cap">…</span><span>loop</span></div></div>
+<div class="stage"><canvas id="demo" width="240" height="150" role="img" aria-label="Animated pixel art: hitman, shot, blood, cleaning van"></canvas>
+<div class="cap"><span id="cap">…</span><span id="loop"></span></div></div>
 </header>
 
 <section>
@@ -123,15 +123,15 @@ cd office-hit-pack</pre></div>
 </div>
 
 <h3 class="sub"><span data-l="en">3 · Install <small>(path to your Habblaud folder)</small></span><span data-l="pt">3 · Instale <small>(caminho da sua pasta do Habblaud)</small></span></h3>
-<div class="code"><button>copy</button><pre><span class="c"># dry run: checks the patch, changes nothing</span>
+<div class="code"><button>copy</button><pre><span class="c"><span data-l="en"># dry run: checks the patch, changes nothing</span><span data-l="pt"># teste: confere o patch e não altera nada</span></span>
 node install.mjs ~/habblaud --check
-<span class="c"># install (your names are filled in)</span>
+<span class="c"><span data-l="en"># install (your names are filled in)</span><span data-l="pt"># instalar (com os seus nomes)</span></span>
 <span id="cmd"></span></pre></div>
 
 <h3 class="sub"><span data-l="en">4 · Rebuild &amp; reload</span><span data-l="pt">4 · Build e recarregue</span></h3>
 <div class="code"><button>copy</button><pre>cd ~/habblaud &amp;&amp; npm run build &amp;&amp; npm start</pre></div>
 <p class="note"><span data-l="en">Then Ctrl+Shift+R in the browser: a tab opened before the install keeps the old code. To use it: click a character → Open terminal → <b>Encerrar</b> → Confirm.</span><span data-l="pt">Depois Ctrl+Shift+R no navegador: uma aba aberta antes da instalação continua com o código antigo. Para usar: clique no personagem → Abrir terminal → <b>Encerrar</b> → Confirmar.</span></p>
-<div class="code"><button>copy</button><pre><span class="c"># changed your mind? clean rollback</span>
+<div class="code"><button>copy</button><pre><span class="c"><span data-l="en"># changed your mind? clean rollback</span><span data-l="pt"># mudou de ideia? desfaz tudo</span></span>
 node install.mjs ~/habblaud --uninstall</pre></div>
 </section>
 
@@ -152,11 +152,14 @@ node install.mjs ~/habblaud --uninstall</pre></div>
 <script>
 // idioma
 const root=document.documentElement;
-function setLang(l){root.lang=l;document.querySelectorAll('[data-set]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.set===l));try{localStorage.hp=l}catch{}}
+const I18N={en:{copy:'copy',copied:'copied',loop:'loop',ph:['the hitman arrives','bang','blood everywhere','a van pulls up','the cleaner mops','all clean']},pt:{copy:'copiar',copied:'copiado',loop:'em loop',ph:['o matador chega','bang','sangue pra todo lado','a van estaciona','o limpador esfrega','tudo limpo']}};
+const LT=()=>I18N[root.lang]||I18N.en;
+function setLang(l){root.lang=l;document.querySelectorAll('[data-set]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.set===l));try{localStorage.hp=l}catch{}
+ document.querySelectorAll('.code button').forEach(b=>{b.textContent=LT().copy});const lp=document.getElementById('loop');if(lp)lp.textContent=LT().loop;document.title=l==='pt'?'Hit & Clean · pack de cenas para o Habblaud':'Hit & Clean · a scene pack for Habblaud'}
 document.querySelectorAll('[data-set]').forEach(b=>b.onclick=()=>setLang(b.dataset.set));
 setLang((()=>{try{return localStorage.hp}catch{}})()||((navigator.language||'').startsWith('pt')?'pt':'en'));
 // copiar
-document.querySelectorAll('.code button').forEach(b=>b.onclick=async()=>{await navigator.clipboard.writeText(b.nextElementSibling.innerText);b.textContent='copied';b.classList.add('ok');setTimeout(()=>{b.textContent='copy';b.classList.remove('ok')},1500)});
+document.querySelectorAll('.code button').forEach(b=>b.onclick=async()=>{await navigator.clipboard.writeText(b.nextElementSibling.innerText);b.textContent=LT().copied;b.classList.add('ok');setTimeout(()=>{b.textContent=LT().copy;b.classList.remove('ok')},1500)});
 // gerador do comando
 const m=document.getElementById('m'),l=document.getElementById('l'),cmd=document.getElementById('cmd');
 const clean=s=>s.replace(/[^\p{L}\p{N} _-]/gu,'').trim();
@@ -208,7 +211,7 @@ function frame(ts){
     const cx=t<7500?158-arrive*(158-vx-26):vx+-26+leave*(158-(vx-26));
     person(cx,FY+20,'#5d7a92','#8a8a8a',0,()=>{if(t>5700&&t<7500){const sw=Math.sin(t/140)*4;R('#8a5a2b',6,-20,2,18);R('#d8d4c8',3+sw,-2,10,3);R('#ffcc1f',-12,-6,7,6)}});
   }
-  const phase=t<1500?'the hitman arrives':t<2300?'bang':t<3600?'blood everywhere':t<5000?'a van pulls up':t<7500?'the cleaner mops':'all clean';
+  const ph=LT().ph,phase=t<1500?ph[0]:t<2300?ph[1]:t<3600?ph[2]:t<5000?ph[3]:t<7500?ph[4]:ph[5];
   cap.textContent=phase;
   if(!still)requestAnimationFrame(frame)}
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches;

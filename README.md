@@ -5,6 +5,8 @@
   End an agent in your pixel-art office and watch a hitman shoot it and a cleaner mop up.
 </p>
 
+<p align="center"><b>English</b> · <a href="README.pt-BR.md">Português</a></p>
+
 <p align="center">
   <a href="https://atomosdovini.github.io/office-hit-pack/"><b>Landing page (animated demo)</b></a> ·
   <a href="#install">Install</a> ·
