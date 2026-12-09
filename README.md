@@ -1,40 +1,118 @@
-# Hit & Clean — a scene pack for Habblaud
+<h1 align="center">Hit &amp; Clean</h1>
 
-Made for [Habblaud](https://github.com/marmottajr/habblaud). Also works on forks such as Agentic Office (the installer detects it).
+<p align="center">
+  <b>A scene pack for <a href="https://github.com/marmottajr/habblaud">Habblaud</a>.</b><br>
+  End an agent in your pixel-art office and watch a hitman shoot it and a cleaner mop up.
+</p>
 
-When you hit **Encerrar** (end session) on an agent in your Habblaud office, the character doesn't just ride the elevator out.
-A hitman walks in, shoots it, blood sprays and a pool stays on the floor. Then a cleaning van pulls up outside,
-the cleaner walks in, mops every pool and drives away. Pure pixel-art fun; the real session still ends instantly.
+<p align="center">
+  <a href="https://atomosdovini.github.io/office-hit-pack/"><b>Landing page (animated demo)</b></a> ·
+  <a href="#install">Install</a> ·
+  <a href="#faq">FAQ</a>
+</p>
 
-* Runs entirely in the browser (the simulation), nothing is sent anywhere.
-* Works from every kill button (terminal window and tabs).
-* Several kills in a row → several shots, several pools, one van.
-* The room of the last agent stays lit until it's clean.
-* Hidden tab / fast-forward → the scene is dropped, nothing gets stuck.
-* Rename the two actors with one flag. 6 tests included.
+<p align="center">
+  <img alt="Habblaud 1.0.7" src="https://img.shields.io/badge/Habblaud-1.0.7-4aa8e8">
+  <img alt="Agentic Office 1.0.3" src="https://img.shields.io/badge/Agentic%20Office-1.0.3-f08a3c">
+  <img alt="Node 22.12+" src="https://img.shields.io/badge/node-%E2%89%A522.12-5fa04e">
+  <img alt="MIT" src="https://img.shields.io/badge/license-MIT-lightgrey">
+</p>
+
+---
+
+## What it does
+
+When you press **Encerrar** (end session) on an agent in your Habblaud office, the character no longer just rides the
+elevator out:
+
+1. The character waits where it is.
+2. **A hitman** comes out of the elevator, runs next to it, aims and shoots. Muzzle flash, "BANG!", blood sprays.
+3. The character falls and disappears. **A blood pool** stays on the floor.
+4. The hitman blows on the barrel and leaves.
+5. **A cleaning van** drives in from the street and parks. **The cleaner** walks in, takes the elevator up, mops every
+   pool (they shrink as he works), goes back to the van and the van drives away.
+
+The real session still ends **instantly**. The scene is only what you see in the browser.
+
+### Good to know
+- Works from **every kill button** (terminal window and tabs).
+- Several kills in a row: one shot per target, one pool each, **one van** cleans them all.
+- The room of the last agent **stays lit** until the floor is clean, then follows the normal flow.
+- Hidden tab, fast-forward or a failed kill: the scene is dropped and nothing gets stuck.
+- 100% browser-side: **no new network calls**, no extra tokens.
+- 6 scenario tests included; typecheck clean.
 
 ## Install
 
+You need **Node ≥ 22.12**, **git** and a git checkout of Habblaud.
+
 ```bash
-git clone https://github.com/<you>/office-hit-pack && cd office-hit-pack
-node install.mjs ~/habblaud                       # default actors: Dwight and Creed
-node install.mjs ~/habblaud --matador Ana --limpador Beto   # your own names
-node install.mjs ~/habblaud --check               # dry run, changes nothing
-node install.mjs ~/habblaud --uninstall           # clean rollback
+git clone https://github.com/atomosdovini/office-hit-pack
+cd office-hit-pack
+
+node install.mjs ~/habblaud --check      # dry run: checks the patch, changes nothing
+node install.mjs ~/habblaud              # install (actors: Dwight and Creed)
+
+cd ~/habblaud && npm run build && npm start
 ```
 
-Then `npm run build`, restart the server and hard-reload the tab (Ctrl+Shift+R, a stale tab keeps the old code).
+Then **hard-reload the browser tab (Ctrl+Shift+R)**: a tab opened before the install keeps running the old code.
 To use it: click a character → Open terminal → **Encerrar** → Confirm.
 
-Requires Node ≥ 22.12 and a git checkout of **Habblaud v1.0.7** (commit `3a3d32f`). Compatible fork: **Agentic Office v1.0.3** (commit `0ebe5d6`).
-The installer picks the matching patch by itself. On other versions run `--check` first; if nothing applies, open an issue with your version.
+### Pick your own actors
+```bash
+node install.mjs ~/habblaud --matador Ana --limpador Beto
+```
+The landing page has a small form that builds this command for you.
 
-## What the patch touches
-`client/src/world/sim/hit.ts` (the scene), `render/hit-fx.ts` (pool, gun, mop, van), small hooks in `sim.ts`, `renderer.ts`,
-`particles.ts`, `character.ts`, `ui/pty.ts`, `ui/ptyapi.ts`, `ui/index.ts`, `world/api.ts`, `world/index.ts`, and a `resume` option
-on `POST /api/pty`. Everything is in `patches/*.patch` (one per supported version; the Habblaud one is single-floor); read it before you apply it.
+### Roll back
+```bash
+node install.mjs ~/habblaud --uninstall
+```
 
-## Landing page
-`docs/index.html` is a single static file (GitHub Pages: source = `main` branch, `/docs` folder).
+### Supported versions
+| Project | Version | Commit |
+|---|---|---|
+| Habblaud | v1.0.7 | `3a3d32f` |
+| Agentic Office (fork) | v1.0.3 | `0ebe5d6` |
 
-MIT. Not affiliated with Habblaud, Agentic Office or any TV show.
+The installer detects which patch fits. On another version `--check` says so and changes nothing; please open an issue with
+your version.
+
+## What the installer changes
+
+It applies a plain `git apply` patch (read it in [`patches/`](patches/)) and writes a small `.hit-pack.json` so it can undo itself.
+Nothing is downloaded and nothing else runs.
+
+| File | Change |
+|---|---|
+| `client/src/world/sim/hit.ts` | **new**: the scene (marks, targets, hitman, pools, van, cleaner) |
+| `client/src/world/render/hit-fx.ts` | **new**: pool, gun with muzzle flash, mop and bucket, van sprite |
+| `client/src/world/sim/hit.test.ts` | **new**: 6 scenario tests |
+| `sim.ts`, `renderer.ts`, `particles.ts`, `character.ts` | small hooks: blood particles, fallen body, hooks in the leave planner |
+| `ui/pty.ts`, `ui/ptyapi.ts`, `ui/index.ts`, `world/api.ts`, `world/index.ts` | marks the agent right before **Encerrar** |
+| `server/http/pty.ts`, `server/pty/manager.ts` | optional `resume` field on `POST /api/pty` |
+
+## Tweak it
+The constants are at the top of `client/src/world/sim/hit.ts` (how long the mark lasts, body time, cleaning time, van speed).
+The pixel art is in `render/hit-fx.ts`. Rebuild after changing them.
+
+## FAQ
+
+**Does it cost tokens or touch my sessions?** No. It only animates what the browser shows; ending a session sends the same
+request the office already sent.
+
+**I changed Habblaud's code. Will it break?** If your edits touch the same lines, `--check` fails and nothing is changed.
+You can apply the patch by hand with `git apply --3way` and fix the conflicts. `--uninstall` only works if those files are
+still as the installer left them.
+
+**The scene didn't play.** Rebuild and restart; hard-reload the tab; use the **Encerrar** of the terminal window or tab. For
+test sessions use a folder Claude already trusts, otherwise it waits on the trust prompt and the character never reaches
+the office.
+
+**Windows?** The installer is a dependency-free Node script, so it should run anywhere Node and git do; I have only tested it on Linux.
+
+## Credits and license
+
+MIT. This pack is a derivative of **[Habblaud](https://github.com/marmottajr/habblaud)** by Márcio Junior (also MIT).
+Fan-made; not affiliated with Habblaud or any TV show. Fictional violence in pixel art.
