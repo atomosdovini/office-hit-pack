@@ -52,7 +52,7 @@ index 2e94de9..068fb5b 100644
  
 +let beforeStop: ((agentId: string) => void) | null = null;
 +
-+/** Quem quer saber que o Vini vai encerrar um agente pelo escritório (a cena do matador, no mundo). */
++/** Quem quer saber que o usuário vai encerrar um agente pelo escritório (a cena do matador, no mundo). */
 +export function onBeforeStop(fn: ((agentId: string) => void) | null): void {
 +  beforeStop = fn;
 +}
@@ -80,7 +80,7 @@ index 2efbcba..f30d9d5 100644
    getSelection(): Selection;
    /** Disparado quando a seleção muda (por clique no canvas ou por select()). */
    onSelect(cb: (sel: Selection) => void): () => void;
-+  /** (Opcional, aditivo) O Vini vai encerrar este agente pelo escritório: cena do matador quando a sessão sumir. */
++  /** (Opcional, aditivo) O usuário vai encerrar este agente pelo escritório: cena do matador quando a sessão sumir. */
 +  executeAgent?(id: string): void;
    /** Agente sob o cursor (para tooltips da UI). */
    onHover(cb: (agentId: string | null) => void): () => void;
@@ -876,7 +876,7 @@ index 0000000..a56c398
 +
 +  constructor(private readonly sim: Sim) {}
 +
-+  /** O Vini clicou Encerrar: quando esta sessão sumir, ela é executada (no lugar de sair de elevador). */
++  /** O usuário clicou Encerrar: quando esta sessão sumir, ela é executada (no lugar de sair de elevador). */
 +  mark(agentId: string, now: number): void {
 +    this.marks.set(agentId, now + MARK_MS);
 +  }
