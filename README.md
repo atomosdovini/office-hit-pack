@@ -44,6 +44,12 @@ The real session still ends **instantly**. The scene is only what you see in the
 
 ## Install
 
+### Option 1 · Let your agent do it (recommended)
+Paste this into Claude Code (or any coding agent) opened in your Habblaud folder:
+
+> Install the Hit & Clean pack on this Habblaud. Clone https://github.com/atomosdovini/office-hit-pack, read its README, and run its `install.mjs` on this folder with `--check` first. Ask me which names I want for the hitman and the cleaner (default Dwight and Creed), then install, run `npm run build`, restart the server and tell me to hard-reload the browser tab. Don't change anything else.
+
+### Option 2 · Manually
 You need **Node ≥ 22.12**, **git** and a git checkout of Habblaud.
 
 ```bash
