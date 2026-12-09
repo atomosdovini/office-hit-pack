@@ -33,6 +33,6 @@ if the patch doesn't apply, open an issue with your version.
 on `POST /api/pty`. Everything is in `patches/hit-scene.patch`; read it before you apply it.
 
 ## Landing page
-`site/index.html` is a single static file (GitHub Pages: set the source to the `/site` folder).
+`docs/index.html` is a single static file (GitHub Pages: source = `main` branch, `/docs` folder).
 
 MIT. Not affiliated with Habblaud, Agentic Office or any TV show.
