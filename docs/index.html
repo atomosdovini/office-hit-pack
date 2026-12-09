@@ -50,7 +50,31 @@ summary{cursor:pointer;font-weight:600}
 details p{color:var(--mute);margin:10px 0 0}
 footer{padding:30px 0 50px;color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
 [data-l]{display:none}html[lang=en] [data-l=en],html[lang=pt] [data-l=pt]{display:revert}
-@media(max-width:780px){.hero,.steps,.cfg,.feat{grid-template-columns:1fr}}
+@media(max-width:780px){.hero,.steps,.feat{grid-template-columns:1fr}}
+.sub{font-size:16px;margin:26px 0 10px;color:var(--ink)}.sub small{color:var(--mute);font-weight:400}
+.note{color:var(--mute);margin:0 0 14px}
+.cfg{margin-bottom:6px}
+.cfg input{font-size:16px;min-height:44px}
+summary{padding:4px 0}
+code{background:#0c0b10;border:1px solid var(--line);padding:1px 5px;font-size:.9em;overflow-wrap:anywhere}
+.code pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:780px){
+ .wrap{padding:0 16px}
+ nav{padding:14px 0}
+ .hero{gap:22px;padding:14px 0 34px}
+ .stage{order:-1}
+ .lead{font-size:16px}
+ .cta .btn{flex:1 1 100%;text-align:center;min-height:46px}
+ section{padding:28px 0}
+ h2{font-size:23px}
+ .cfg{grid-template-columns:1fr 1fr;padding:14px;gap:10px}
+ .code pre{padding:42px 12px 14px;font-size:13px}
+ .code button{top:6px;right:6px;min-height:30px;padding:4px 12px}
+ .feat{gap:10px}
+ .lang button{min-height:36px;padding:4px 14px}
+}
+@media(max-width:420px){.cfg{grid-template-columns:1fr}}
+
 @media(prefers-reduced-motion:reduce){canvas{animation:none}}
 </style>
 </head>
@@ -65,7 +89,7 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:14px;border-top:1px solid
 <h1 data-l="pt">Encerrar um agente tem que ser <em>um evento</em>.</h1>
 <p class="lead" data-l="en">Click <b>End session</b> in your Habblaud office. A hitman walks in and shoots the character, blood sprays, then a van pulls up and a cleaner mops the floor. The real session still ends instantly.</p>
 <p class="lead" data-l="pt">Clique em <b>Encerrar</b> no seu escritório Habblaud. Um matador entra e atira no personagem, o sangue jorra, e depois uma van chega e um limpador esfrega o chão. A sessão real continua encerrando na hora.</p>
-<div class="cta"><a class="btn" href="#install"><span data-l="en">Install in 1 minute</span><span data-l="pt">Instalar em 1 minuto</span></a><a class="btn alt" href="#config"><span data-l="en">Pick your actors</span><span data-l="pt">Escolha os atores</span></a></div>
+<div class="cta"><a class="btn" href="#install"><span data-l="en">Install in 1 minute</span><span data-l="pt">Instalar em 1 minuto</span></a><a class="btn alt" href="#faq"><span data-l="en">FAQ</span><span data-l="pt">Dúvidas</span></a></div>
 </div>
 <div class="stage"><canvas id="demo" width="240" height="150" aria-label="Animated pixel art of the scene"></canvas>
 <div class="cap"><span id="cap">…</span><span>loop</span></div></div>
@@ -84,35 +108,39 @@ footer{padding:30px 0 50px;color:var(--mute);font-size:14px;border-top:1px solid
 
 <section id="install">
 <h2 data-l="en">Install</h2><h2 data-l="pt">Instalar</h2>
-<ol class="steps">
-<li><h3 data-l="en">Get the pack</h3><h3 data-l="pt">Baixe o pack</h3><p data-l="en">Clone this repo next to your Habblaud.</p><p data-l="pt">Clone este repo ao lado do seu Habblaud.</p></li>
-<li><h3 data-l="en">Apply the patch</h3><h3 data-l="pt">Aplique o patch</h3><p data-l="en">One command. It checks first and can be rolled back.</p><p data-l="pt">Um comando. Ele checa antes e dá para desfazer.</p></li>
-<li><h3 data-l="en">Rebuild &amp; reload</h3><h3 data-l="pt">Build e recarregue</h3><p data-l="en">Build, restart, then Ctrl+Shift+R in the browser.</p><p data-l="pt">Build, reinicie e Ctrl+Shift+R no navegador.</p></li>
-</ol><br>
-<div class="code"><button>copy</button><pre><span class="c"># 1. get it</span>
-git clone https://github.com/atomosdovini/office-hit-pack &amp;&amp; cd office-hit-pack
-<span class="c"># 2. dry run, then install</span>
+<h3 class="sub"><span data-l="en">1 · Get the pack</span><span data-l="pt">1 · Baixe o pack</span></h3>
+<div class="code"><button>copy</button><pre>git clone https://github.com/atomosdovini/office-hit-pack
+cd office-hit-pack</pre></div>
+
+<h3 class="sub"><span data-l="en">2 · Make it yours <small>(optional)</small></span><span data-l="pt">2 · Faça do seu jeito <small>(opcional)</small></span></h3>
+<div class="cfg">
+<div><label for="m" data-l="en">Hitman name</label><label for="m" data-l="pt">Nome do matador</label><input id="m" value="Dwight" maxlength="14" autocomplete="off"></div>
+<div><label for="l" data-l="en">Cleaner name</label><label for="l" data-l="pt">Nome do limpador</label><input id="l" value="Creed" maxlength="14" autocomplete="off"></div>
+</div>
+
+<h3 class="sub"><span data-l="en">3 · Install <small>(path to your Habblaud folder)</small></span><span data-l="pt">3 · Instale <small>(caminho da sua pasta do Habblaud)</small></span></h3>
+<div class="code"><button>copy</button><pre><span class="c"># dry run: checks the patch, changes nothing</span>
 node install.mjs ~/habblaud --check
-node install.mjs ~/habblaud
-<span class="c"># 3. rebuild</span>
-cd ~/habblaud &amp;&amp; npm run build &amp;&amp; npm start</pre></div>
-<p style="color:var(--mute)"><span data-l="en">Then hit Ctrl+Shift+R. A tab loaded before the install keeps running the old code. To use: click a character → Open terminal → <b>Encerrar</b> → Confirm.</span><span data-l="pt">Depois Ctrl+Shift+R. Uma aba aberta antes da instalação continua com o código antigo. Para usar: clique no personagem → Abrir terminal → <b>Encerrar</b> → Confirmar.</span></p>
+<span class="c"># install (your names are filled in)</span>
+<span id="cmd"></span></pre></div>
+
+<h3 class="sub"><span data-l="en">4 · Rebuild &amp; reload</span><span data-l="pt">4 · Build e recarregue</span></h3>
+<div class="code"><button>copy</button><pre>cd ~/habblaud &amp;&amp; npm run build &amp;&amp; npm start</pre></div>
+<p class="note"><span data-l="en">Then Ctrl+Shift+R in the browser: a tab opened before the install keeps the old code. To use it: click a character → Open terminal → <b>Encerrar</b> → Confirm.</span><span data-l="pt">Depois Ctrl+Shift+R no navegador: uma aba aberta antes da instalação continua com o código antigo. Para usar: clique no personagem → Abrir terminal → <b>Encerrar</b> → Confirmar.</span></p>
+<div class="code"><button>copy</button><pre><span class="c"># changed your mind? clean rollback</span>
+node install.mjs ~/habblaud --uninstall</pre></div>
 </section>
 
-<section id="config">
-<h2 data-l="en">Make it yours</h2><h2 data-l="pt">Faça do seu jeito</h2>
-<div class="cfg">
-<div><label data-l="en">Hitman name</label><label data-l="pt">Nome do matador</label><input id="m" value="Dwight" maxlength="14"></div>
-<div><label data-l="en">Cleaner name</label><label data-l="pt">Nome do limpador</label><input id="l" value="Creed" maxlength="14"></div>
-<div class="code"><button>copy</button><pre id="cmd"></pre></div>
-</div></section>
-
-<section>
+<section id="faq">
 <h2>FAQ</h2>
-<details><summary data-l="en">Does it cost tokens or touch my sessions?</summary><summary data-l="pt">Gasta token ou mexe nas minhas sessões?</summary><p data-l="en">No. It only animates the browser view. Ending the session uses the same request the office already sent.</p><p data-l="pt">Não. Só anima a tela no navegador. Encerrar usa o mesmo pedido que o escritório já fazia.</p></details>
-<details><summary data-l="en">Which version is it built for?</summary><summary data-l="pt">Para qual versão foi feito?</summary><p data-l="en">Made for Habblaud v1.0.7. Also compatible with the Agentic Office fork (v1.0.3); the installer picks the right patch. Run <code>--check</code> on yours; if nothing applies cleanly, it tells you and changes nothing.</p><p data-l="pt">Feito para o Habblaud v1.0.7. Compatível também com o fork Agentic Office (v1.0.3); o instalador escolhe o patch certo. Rode <code>--check</code> na sua; se nada aplicar limpo, ele avisa e não altera nada.</p></details>
-<details><summary data-l="en">How do I remove it?</summary><summary data-l="pt">Como removo?</summary><p><code>node install.mjs ~/habblaud --uninstall</code></p></details>
-<details><summary data-l="en">The scene didn't play.</summary><summary data-l="pt">A cena não aconteceu.</summary><p data-l="en">Hard-reload the tab (Ctrl+Shift+R) and make sure you rebuilt. Use a trusted folder for test sessions, otherwise Claude waits on the trust prompt.</p><p data-l="pt">Recarregue a aba (Ctrl+Shift+R) e confira o build. Use uma pasta já confiável nas sessões de teste, senão o Claude fica parado no aviso de confiança.</p></details>
+<details><summary data-l="en">Does it cost tokens or touch my sessions?</summary><summary data-l="pt">Gasta token ou mexe nas minhas sessões?</summary><p data-l="en">No. It only animates what the browser shows. Ending a session sends the same request the office already sent before.</p><p data-l="pt">Não. Só anima o que o navegador mostra. Encerrar manda o mesmo pedido que o escritório já mandava.</p></details>
+<details><summary data-l="en">What does the installer change in my folder?</summary><summary data-l="pt">O que o instalador muda na minha pasta?</summary><p data-l="en">It applies a plain git patch (read it in <code>patches/</code>): new files <code>hit.ts</code> and <code>hit-fx.ts</code>, small hooks in the simulator, renderer and terminal UI, and an optional <code>resume</code> field on <code>POST /api/pty</code>. It also writes a small <code>.hit-pack.json</code> so it can undo itself. Nothing is downloaded and nothing runs besides <code>git apply</code>.</p><p data-l="pt">Aplica um patch git simples (leia em <code>patches/</code>): arquivos novos <code>hit.ts</code> e <code>hit-fx.ts</code>, pequenos ganchos no simulador, no renderer e na UI do terminal, e um campo opcional <code>resume</code> no <code>POST /api/pty</code>. Também grava um <code>.hit-pack.json</code> para poder se desfazer. Nada é baixado e nada roda além do <code>git apply</code>.</p></details>
+<details><summary data-l="en">Which versions are supported?</summary><summary data-l="pt">Quais versões são suportadas?</summary><p data-l="en">Habblaud v1.0.7 and the Agentic Office fork v1.0.3. The installer detects which patch fits. On another version, <code>--check</code> says so and changes nothing; open an issue with your version.</p><p data-l="pt">Habblaud v1.0.7 e o fork Agentic Office v1.0.3. O instalador detecta qual patch serve. Em outra versão, o <code>--check</code> avisa e não altera nada; abra uma issue com a sua versão.</p></details>
+<details><summary data-l="en">What do I need installed?</summary><summary data-l="pt">O que preciso ter instalado?</summary><p data-l="en">Node 22.12 or newer (same as Habblaud) and git. The installer is a plain Node script with no dependencies; it runs on Linux, macOS and Windows (use the path to your Habblaud folder).</p><p data-l="pt">Node 22.12 ou mais novo (igual ao Habblaud) e git. O instalador é um script Node sem dependências; roda em Linux, macOS e Windows (use o caminho da sua pasta do Habblaud).</p></details>
+<details><summary data-l="en">I already changed Habblaud's code. Will it break?</summary><summary data-l="pt">Já mexi no código do Habblaud. Vai quebrar?</summary><p data-l="en">If your edits touch the same lines as the patch, <code>--check</code> fails and nothing is changed. You can then apply the patch by hand with <code>git apply --3way</code> and resolve the conflicts. To undo later, <code>--uninstall</code> only works if those files are still as the installer left them.</p><p data-l="pt">Se as suas mudanças tocarem as mesmas linhas do patch, o <code>--check</code> falha e nada é alterado. Aí dá para aplicar na mão com <code>git apply --3way</code> e resolver os conflitos. Para desfazer depois, o <code>--uninstall</code> só funciona se esses arquivos ainda estiverem como o instalador deixou.</p></details>
+<details><summary data-l="en">The scene didn't play.</summary><summary data-l="pt">A cena não aconteceu.</summary><p data-l="en">1) Rebuild and restart the server. 2) Hard-reload the tab (Ctrl+Shift+R). 3) Use <b>Encerrar</b> from the terminal window or tab. 4) For test sessions, use a folder Claude already trusts, otherwise it waits on the trust prompt and the character never reaches the office.</p><p data-l="pt">1) Faça o build e reinicie o servidor. 2) Recarregue a aba (Ctrl+Shift+R). 3) Use o <b>Encerrar</b> da janela ou da aba do terminal. 4) Em sessões de teste, use uma pasta que o Claude já confia, senão ele fica no aviso de confiança e o personagem nem chega ao escritório.</p></details>
+<details><summary data-l="en">Can I change the look or the timing?</summary><summary data-l="pt">Dá para mudar o visual ou os tempos?</summary><p data-l="en">Names, yes, with the two flags. For the rest, the constants are at the top of <code>client/src/world/sim/hit.ts</code> (how long the mark lasts, body time, cleaning time, van speed) and the pixel art is in <code>render/hit-fx.ts</code>.</p><p data-l="pt">Os nomes, sim, com as duas flags. O resto são constantes no topo de <code>client/src/world/sim/hit.ts</code> (duração da marca, tempo do corpo, da limpeza, velocidade da van) e a arte está em <code>render/hit-fx.ts</code>.</p></details>
+<details><summary data-l="en">License?</summary><summary data-l="pt">Licença?</summary><p data-l="en">MIT. The pack is a derivative of Habblaud by Márcio Junior (also MIT).</p><p data-l="pt">MIT. O pack é derivado do Habblaud, de Márcio Junior (também MIT).</p></details>
 </section>
 <footer>MIT · <span data-l="en">Fan-made pack. Not affiliated with Habblaud or any TV show. Fictional violence in pixel art.</span><span data-l="pt">Pack feito por fã. Sem afiliação com Habblaud, Agentic Office ou qualquer série. Violência fictícia em pixel art.</span></footer>
 </div>
