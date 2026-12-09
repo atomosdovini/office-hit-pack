@@ -1,6 +1,8 @@
-# Hit & Clean — a scene pack for Agentic Office / Habblaud
+# Hit & Clean — a scene pack for Habblaud
 
-When you hit **Encerrar** (end session) on an agent in your virtual office, the character doesn't just ride the elevator out.
+Made for [Habblaud](https://github.com/marmottajr/habblaud). Also works on forks such as Agentic Office (the installer detects it).
+
+When you hit **Encerrar** (end session) on an agent in your Habblaud office, the character doesn't just ride the elevator out.
 A hitman walks in, shoots it, blood sprays and a pool stays on the floor. Then a cleaning van pulls up outside,
 the cleaner walks in, mops every pool and drives away. Pure pixel-art fun; the real session still ends instantly.
 
@@ -15,16 +17,16 @@ the cleaner walks in, mops every pool and drives away. Pure pixel-art fun; the r
 
 ```bash
 git clone https://github.com/<you>/office-hit-pack && cd office-hit-pack
-node install.mjs ~/agentic-office                       # default actors: Dwight and Creed
-node install.mjs ~/agentic-office --matador Ana --limpador Beto   # your own names
-node install.mjs ~/agentic-office --check               # dry run, changes nothing
-node install.mjs ~/agentic-office --uninstall           # clean rollback
+node install.mjs ~/habblaud                       # default actors: Dwight and Creed
+node install.mjs ~/habblaud --matador Ana --limpador Beto   # your own names
+node install.mjs ~/habblaud --check               # dry run, changes nothing
+node install.mjs ~/habblaud --uninstall           # clean rollback
 ```
 
 Then `npm run build`, restart the server and hard-reload the tab (Ctrl+Shift+R, a stale tab keeps the old code).
 To use it: click a character → Open terminal → **Encerrar** → Confirm.
 
-Requires Node ≥ 22.12 and a git checkout of **Habblaud v1.0.7** (commit `3a3d32f`) or **Agentic Office v1.0.3** (commit `0ebe5d6`).
+Requires Node ≥ 22.12 and a git checkout of **Habblaud v1.0.7** (commit `3a3d32f`). Compatible fork: **Agentic Office v1.0.3** (commit `0ebe5d6`).
 The installer picks the matching patch by itself. On other versions run `--check` first; if nothing applies, open an issue with your version.
 
 ## What the patch touches
